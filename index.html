@@ -14,8 +14,37 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..600;1,9..40,400..600&family=IBM+Plex+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet" />
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900">
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;color:#475569;font-size:14px;padding:24px;text-align:center;">
+        Loading PlanGrid...
+      </div>
+    </div>
+    <script>
+      (function () {
+        var root = document.getElementById('root');
+        function showBootError(msg) {
+          if (!root) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;">' +
+              '<div style="max-width:460px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:24px;color:#0f172a;">' +
+                '<h1 style="font-size:16px;font-weight:600;margin:0 0 8px;">Unable to start PlanGrid</h1>' +
+                '<p style="font-size:13px;color:#475569;margin:0;line-height:1.5;">' + msg + '</p>' +
+              '</div>' +
+            '</div>';
+        }
+        window.addEventListener('error', function (e) {
+          if (root && root.textContent && root.textContent.indexOf('Loading PlanGrid') !== -1) {
+            var detail = (e && e.message) ? e.message : 'App bundle failed to load. If deploying to GitHub Pages, set Settings → Pages → Source to "GitHub Actions".';
+            showBootError(detail);
+          }
+        }, true);
+        setTimeout(function () {
+          if (root && root.textContent && root.textContent.indexOf('Loading PlanGrid') !== -1) {
+            showBootError('The app bundle did not load. On GitHub Pages, make sure Settings → Pages → Source is set to "GitHub Actions" (not "Deploy from a branch"), then re-run the workflow.');
+          }
+        }, 5000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-
