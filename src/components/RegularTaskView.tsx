@@ -1,3 +1,4 @@
+import { motion } from 'motion/react';
 import {
   CheckSquare,
   Square,
@@ -11,9 +12,11 @@ import {
 import { ProjectTask, TeamMember } from '../types/project';
 import {
   formatShortDate,
+  getPassedInfo,
   getRemainingInfo,
   getTodayISO,
 } from '../utils/dateUtils';
+import { getFallbackColor, TASK_COLOR_PALETTE } from '../data/seedData';
 import { AssigneeDisplay } from './AssigneeDisplay';
 
 interface RegularTaskViewProps {
@@ -84,7 +87,7 @@ export function RegularTaskView({
               <th className="min-w-[200px] py-3 px-3">Assigned To</th>
               <th className="w-36 py-3 px-3 whitespace-nowrap">Dates</th>
               <th className="w-40 py-3 px-3 whitespace-nowrap">Deadline</th>
-              <th className="w-40 py-3 px-3 whitespace-nowrap">Progress</th>
+              <th className="w-44 py-3 px-3 whitespace-nowrap">Progress</th>
               <th className="w-20 py-3 pl-2 pr-4 text-right" />
             </tr>
           </thead>
@@ -95,39 +98,68 @@ export function RegularTaskView({
                 todayISO,
                 task.status
               );
+              const passed = getPassedInfo(task.assignedDate, todayISO);
+              const isFuture = passed.isFuture;
               const isCompleted = task.status === 'completed';
+              const isFinishedOnTime =
+                isCompleted &&
+                (!task.completedDate || task.completedDate <= task.dueDate);
+              const taskColor = getFallbackColor(
+                task.color,
+                task.id,
+                TASK_COLOR_PALETTE
+              );
 
-              const statusLabel =
-                task.status === 'completed'
-                  ? 'Done'
-                  : task.status === 'in_progress'
-                  ? 'Active'
-                  : 'Planned';
+              const statusLabel = isFinishedOnTime
+                ? 'Done'
+                : isCompleted
+                ? 'Done (late)'
+                : isFuture
+                ? 'Upcoming'
+                : task.status === 'in_progress'
+                ? 'Active'
+                : 'Planned';
 
-              const remainingToneClass =
-                remaining.tone === 'danger'
-                  ? 'text-red-700 font-semibold'
-                  : remaining.tone === 'warning'
-                  ? 'text-amber-700 font-semibold'
-                  : remaining.tone === 'success'
-                  ? 'text-emerald-700 font-medium'
-                  : 'text-slate-700 font-medium';
+              const barColor = isFuture
+                ? '#94A3B8'
+                : isFinishedOnTime
+                ? '#16A34A'
+                : remaining.tone === 'danger'
+                ? '#DC2626'
+                : taskColor;
+
+              const remainingToneClass = isFuture
+                ? 'text-slate-500 font-medium'
+                : remaining.tone === 'danger'
+                ? 'text-red-600 font-semibold'
+                : remaining.tone === 'warning'
+                ? 'text-amber-700 font-semibold'
+                : isFinishedOnTime
+                ? 'text-emerald-700 font-semibold'
+                : 'text-slate-700 font-medium';
 
               const stepOptions = PROGRESS_STEPS.includes(task.progress)
                 ? PROGRESS_STEPS
                 : [...PROGRESS_STEPS, task.progress].sort((a, b) => a - b);
 
               return (
-                <tr
+                <motion.tr
                   key={task.id}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: 0.18,
+                    delay: Math.min(idx * 0.02, 0.18),
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
                   onClick={() => onEditTask(task)}
                   className="group cursor-pointer hover:bg-slate-50/90 transition-colors"
                 >
-                  <td className="py-3.5 pl-4 pr-2 font-mono text-xs text-slate-400 tabular-nums">
+                  <td className="py-3.5 pl-4 pr-2 font-mono text-xs text-slate-400 tabular-nums align-middle">
                     {String(idx + 1).padStart(2, '0')}
                   </td>
 
-                  <td className="py-3.5 px-3">
+                  <td className="py-3.5 px-3 align-middle">
                     <div className="flex items-center gap-2.5">
                       <button
                         type="button"
@@ -143,15 +175,22 @@ export function RegularTaskView({
                         className="shrink-0 text-slate-400 hover:text-blue-700 transition-colors"
                       >
                         {isCompleted ? (
-                          <CheckSquare className="h-4 w-4 text-emerald-700" />
+                          <CheckSquare className="h-4 w-4 text-emerald-600" />
                         ) : (
                           <Square className="h-4 w-4" />
                         )}
                       </button>
                       <span
+                        style={{ backgroundColor: barColor }}
+                        className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                        aria-hidden="true"
+                      />
+                      <span
                         className={`font-medium truncate max-w-md ${
                           isCompleted
                             ? 'line-through text-slate-400'
+                            : isFuture
+                            ? 'text-slate-500'
                             : 'text-slate-900'
                         }`}
                       >
@@ -160,49 +199,61 @@ export function RegularTaskView({
                     </div>
                   </td>
 
-                  <td className="py-3.5 px-3">
+                  <td className="py-3.5 px-3 align-middle">
                     <AssigneeDisplay
                       members={members}
                       assigneeUids={task.assigneeUids}
                     />
                   </td>
 
-                  <td className="py-3.5 px-3 font-mono text-xs text-slate-500 whitespace-nowrap tabular-nums">
+                  <td className="py-3.5 px-3 font-mono text-xs text-slate-500 whitespace-nowrap tabular-nums align-middle">
                     {formatShortDate(task.assignedDate)} →{' '}
                     {formatShortDate(task.dueDate)}
                   </td>
 
-                  <td className="py-3.5 px-3 whitespace-nowrap">
+                  <td className="py-3.5 px-3 whitespace-nowrap align-middle">
                     <div
                       className={`inline-flex items-center gap-1.5 text-xs tabular-nums ${remainingToneClass}`}
                     >
-                      {remaining.tone === 'danger' && (
+                      {!isFuture && remaining.tone === 'danger' && (
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                       )}
-                      {remaining.tone === 'warning' && (
+                      {!isFuture && remaining.tone === 'warning' && (
                         <Clock className="h-3.5 w-3.5 shrink-0" />
                       )}
-                      {remaining.tone === 'success' && (
+                      {isFinishedOnTime && (
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                       )}
-                      <span>{remaining.text}</span>
+                      <span>
+                        {isFuture ? passed.text : remaining.text}
+                      </span>
                     </div>
                   </td>
 
                   <td
-                    className="py-3.5 px-3 whitespace-nowrap"
+                    className="py-3.5 px-3 whitespace-nowrap align-middle"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className="flex flex-col gap-1 w-32">
-                      <div className="flex items-center justify-between text-xs text-slate-600">
-                        <span>{statusLabel}</span>
+                    <div className="flex flex-col gap-1.5 w-36">
+                      <div className="flex items-center justify-between text-xs">
+                        <span
+                          className={
+                            isFuture
+                              ? 'text-slate-500'
+                              : isFinishedOnTime
+                              ? 'text-emerald-700 font-medium'
+                              : 'text-slate-600'
+                          }
+                        >
+                          {statusLabel}
+                        </span>
                         <select
                           aria-label={`Progress for ${task.title}`}
                           value={task.progress}
                           onChange={(e) =>
                             onQuickProgress(task, Number(e.target.value))
                           }
-                          className="font-mono text-xs tabular-nums text-slate-700 bg-transparent hover:text-blue-700 focus:outline-none cursor-pointer"
+                          className="font-mono text-xs tabular-nums text-slate-700 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 hover:border-slate-300 focus:border-blue-600 focus:outline-none cursor-pointer"
                         >
                           {stepOptions.map((val) => (
                             <option key={val} value={val}>
@@ -213,21 +264,18 @@ export function RegularTaskView({
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                         <div
-                          style={{ width: `${task.progress}%` }}
-                          className={`h-full rounded-full transition-all ${
-                            isCompleted
-                              ? 'bg-emerald-600'
-                              : remaining.tone === 'danger'
-                              ? 'bg-red-600'
-                              : 'bg-blue-700'
-                          }`}
+                          style={{
+                            width: `${isFuture ? Math.max(task.progress, 8) : task.progress}%`,
+                            backgroundColor: barColor,
+                          }}
+                          className="h-full rounded-full transition-[width] duration-300 ease-out"
                         />
                       </div>
                     </div>
                   </td>
 
-                  <td className="py-3.5 pl-2 pr-4 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                  <td className="py-3.5 pl-2 pr-4 text-right whitespace-nowrap align-middle">
+                    <div className="inline-flex items-center gap-1 opacity-75 lg:opacity-0 lg:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -235,7 +283,7 @@ export function RegularTaskView({
                           onEditTask(task);
                         }}
                         title="Edit task"
-                        className="p-1.5 rounded text-slate-400 hover:text-slate-900 hover:bg-slate-100"
+                        className="p-1.5 rounded text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -246,13 +294,13 @@ export function RegularTaskView({
                           onDeleteTask(task.id);
                         }}
                         title="Delete task"
-                        className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
+                        className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </td>
-                </tr>
+                </motion.tr>
               );
             })}
           </tbody>

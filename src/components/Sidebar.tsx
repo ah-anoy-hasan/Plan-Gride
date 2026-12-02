@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from 'motion/react';
 import {
   FolderKanban,
   Plus,
@@ -10,6 +11,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import { Project, ProjectMode, TeamMember, UserProfile } from '../types/project';
+import { getFallbackColor, PROJECT_COLOR_PALETTE } from '../data/seedData';
 import { getMemberInitials } from '../utils/dateUtils';
 
 interface SidebarProps {
@@ -90,38 +92,52 @@ export function Sidebar({
           <ul className="space-y-1">
             {projects.map((proj) => {
               const isActive = proj.id === activeProject?.id;
-              const canDelete = proj.ownerId === currentUid && projects.length > 1;
+              const canDelete =
+                proj.ownerId === currentUid && projects.length > 1;
+              const projColor = getFallbackColor(
+                proj.color,
+                proj.id,
+                PROJECT_COLOR_PALETTE
+              );
+
               return (
-                <li key={proj.id} className="group relative">
+                <li
+                  key={proj.id}
+                  className={`group flex items-center justify-between gap-1 rounded-md px-2.5 py-2 transition-colors ${
+                    isActive
+                      ? 'bg-slate-100 text-slate-900'
+                      : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => {
                       onSelectProject(proj.id);
                       onCloseMobile();
                     }}
-                    className={`w-full text-left rounded-md px-2.5 py-2 transition-colors ${
-                      isActive
-                        ? 'bg-slate-100 text-slate-900'
-                        : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
-                    }`}
+                    className="flex-1 min-w-0 text-left"
                   >
-                    <div className="truncate text-sm font-medium pr-11">
-                      {proj.name}
+                    <div className="flex items-center gap-2">
+                      <span
+                        style={{ backgroundColor: projColor }}
+                        className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-sm font-medium">
+                        {proj.name}
+                      </span>
                     </div>
-                    <div className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                    <div className="mt-0.5 pl-[18px] text-xs text-slate-500 tabular-nums">
                       {proj.mode === 'solo' ? 'Solo' : 'Group'} ·{' '}
                       {proj.memberUids.length}{' '}
                       {proj.memberUids.length === 1 ? 'member' : 'members'}
                     </div>
                   </button>
 
-                  <div className="absolute right-1.5 top-2 hidden group-hover:flex items-center gap-0.5 bg-slate-100/95 rounded px-0.5">
+                  <div className="flex items-center gap-0.5 shrink-0 opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onEditProject(proj);
-                      }}
+                      onClick={() => onEditProject(proj)}
                       title="Edit project"
                       className="p-1 text-slate-500 hover:text-slate-900 rounded"
                     >
@@ -130,10 +146,7 @@ export function Sidebar({
                     {canDelete && (
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteProject(proj.id);
-                        }}
+                        onClick={() => onDeleteProject(proj.id)}
                         title="Delete project"
                         className="p-1 text-slate-500 hover:text-red-600 rounded"
                       >
@@ -165,31 +178,40 @@ export function Sidebar({
                 </button>
               </div>
 
-              <div className="mx-2 mb-3 grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => onChangeMode(activeProject.id, 'solo')}
-                  className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                    activeProject.mode === 'solo'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <User className="h-3.5 w-3.5" />
-                  Solo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeMode(activeProject.id, 'group')}
-                  className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                    activeProject.mode === 'group'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Users className="h-3.5 w-3.5" />
-                  Group
-                </button>
+              <div className="mx-2 mb-3 grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1 relative">
+                {(['solo', 'group'] as const).map((m) => {
+                  const active = activeProject.mode === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => onChangeMode(activeProject.id, m)}
+                      className={`relative z-10 flex items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap capitalize ${
+                        active
+                          ? 'text-slate-900'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="sidebar-mode-indicator"
+                          transition={{
+                            type: 'spring',
+                            stiffness: 460,
+                            damping: 36,
+                          }}
+                          className="absolute inset-0 -z-10 rounded bg-white shadow-xs"
+                        />
+                      )}
+                      {m === 'solo' ? (
+                        <User className="h-3.5 w-3.5" />
+                      ) : (
+                        <Users className="h-3.5 w-3.5" />
+                      )}
+                      {m}
+                    </button>
+                  );
+                })}
               </div>
 
               <ul className="space-y-1 px-1">
@@ -198,7 +220,7 @@ export function Sidebar({
                   return (
                     <li
                       key={member.uid}
-                      className="group flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-slate-50"
+                      className="group flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-slate-50 transition-colors"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span
@@ -210,13 +232,9 @@ export function Sidebar({
                         <div className="min-w-0">
                           <div className="truncate text-xs font-medium text-slate-900">
                             {member.name}
-                            {memberIsCreator && (
-                              <span className="ml-1 text-[11px] font-normal text-blue-700">
-                                · Creator
-                              </span>
-                            )}
                           </div>
                           <div className="truncate text-[11px] text-slate-500">
+                            {memberIsCreator ? 'Creator · ' : ''}
                             {member.email}
                           </div>
                         </div>
@@ -226,7 +244,7 @@ export function Sidebar({
                           type="button"
                           onClick={() => onRemoveMember(member.uid)}
                           title={`Remove ${member.name}`}
-                          className="hidden group-hover:inline-flex p-1 text-slate-400 hover:text-red-600 rounded"
+                          className="opacity-70 lg:opacity-0 lg:group-hover:opacity-100 p-1 text-slate-400 hover:text-red-600 rounded transition-opacity"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -277,16 +295,30 @@ export function Sidebar({
     <>
       <aside className="hidden lg:block h-full shrink-0">{sidebarContent}</aside>
 
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/40"
-            onClick={onCloseMobile}
-            aria-hidden="true"
-          />
-          <aside className="relative z-10 h-full">{sidebarContent}</aside>
-        </div>
-      )}
+      <AnimatePresence>
+        {mobileOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 bg-slate-900/40"
+              onClick={onCloseMobile}
+              aria-hidden="true"
+            />
+            <motion.aside
+              initial={{ x: -260 }}
+              animate={{ x: 0 }}
+              exit={{ x: -260 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 36 }}
+              className="relative z-10 h-full"
+            >
+              {sidebarContent}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
     </>
   );
 }

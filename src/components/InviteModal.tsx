@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import { Check, Copy, Link2, Mail, RefreshCw, X } from 'lucide-react';
 import { Project } from '../types/project';
 import {
@@ -95,11 +96,21 @@ export function InviteModal({
   const encodedUrl = encodeURIComponent(shareUrl);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
-      <div
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.15 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40"
+    >
+      <motion.div
         role="dialog"
         aria-modal="true"
         aria-labelledby="invite-modal-title"
+        initial={{ opacity: 0, scale: 0.97, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 6 }}
+        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         className="w-full max-w-md rounded-lg border border-slate-200 bg-white shadow-lg overflow-hidden"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
@@ -227,7 +238,7 @@ export function InviteModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

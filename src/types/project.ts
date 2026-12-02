@@ -2,7 +2,7 @@ export type ProjectMode = 'solo' | 'group';
 
 export type TaskStatus = 'not_started' | 'in_progress' | 'completed';
 
-export type ViewMode = 'regular' | 'gantt';
+export type ViewMode = 'gantt' | 'regular';
 
 export interface UserProfile {
   uid: string;
@@ -23,9 +23,11 @@ export interface ProjectTask {
   id: string;
   projectId: string;
   title: string;
+  color?: string;
   assigneeUids: string[];
   assignedDate: string; // YYYY-MM-DD
   dueDate: string; // YYYY-MM-DD
+  completedDate?: string; // YYYY-MM-DD
   status: TaskStatus;
   progress: number; // 0 - 100
   notes?: string;
@@ -38,6 +40,7 @@ export interface Project {
   name: string;
   description?: string;
   mode: ProjectMode;
+  color?: string;
   ownerId: string;
   memberUids: string[];
   inviteLinkId?: string;

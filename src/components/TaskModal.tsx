@@ -1,4 +1,5 @@
 import { useState, FormEvent } from 'react';
+import { motion } from 'motion/react';
 import { X, Check, UserPlus } from 'lucide-react';
 import { ProjectTask, TaskStatus, TeamMember } from '../types/project';
 import {
@@ -8,21 +9,25 @@ import {
   getRemainingInfo,
   getTodayISO,
 } from '../utils/dateUtils';
+import { pickUniqueColor, TASK_COLOR_PALETTE } from '../data/seedData';
 
 interface TaskModalProps {
   task: ProjectTask | null;
+  existingTasks: ProjectTask[];
   members: TeamMember[];
   currentUid: string;
   onClose: () => void;
   onSave: (
     data: {
       title: string;
+      color: string;
       assigneeUids: string[];
       assignedDate: string;
       dueDate: string;
       status: TaskStatus;
       progress: number;
       notes?: string;
+      completedDate?: string;
     },
     existingId?: string
   ) => Promise<void>;
@@ -31,6 +36,7 @@ interface TaskModalProps {
 
 export function TaskModal({
   task,
+  existingTasks,
   members,
   currentUid,
   onClose,
@@ -38,8 +44,15 @@ export function TaskModal({
   onOpenInvite,
 }: TaskModalProps) {
   const todayISO = getTodayISO();
+  const defaultColor =
+    task?.color ||
+    pickUniqueColor(
+      existingTasks.map((t) => t.color),
+      TASK_COLOR_PALETTE
+    );
 
   const [title, setTitle] = useState(task?.title ?? '');
+  const [color, setColor] = useState<string>(defaultColor);
   const [assigneeUids, setAssigneeUids] = useState<string[]>(
     task?.assigneeUids ?? (members.some((m) => m.uid === currentUid) ? [currentUid] : [])
   );
@@ -94,12 +107,15 @@ export function TaskModal({
       await onSave(
         {
           title: title.trim(),
+          color,
           assigneeUids,
           assignedDate,
           dueDate,
           status,
           progress,
           notes: notes.trim() || undefined,
+          completedDate:
+            status === 'completed' ? task?.completedDate : undefined,
         },
         task?.id
       );
@@ -119,11 +135,21 @@ export function TaskModal({
     : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
-      <div
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.15 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40"
+    >
+      <motion.div
         role="dialog"
         aria-modal="true"
         aria-labelledby="task-modal-title"
+        initial={{ opacity: 0, scale: 0.97, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 6 }}
+        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         className="w-full max-w-lg rounded-lg border border-slate-200 bg-white shadow-lg overflow-hidden"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
@@ -136,7 +162,7 @@ export function TaskModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-slate-900 rounded"
+            className="p-1 text-slate-400 hover:text-slate-900 rounded transition-colors"
             aria-label="Close modal"
           >
             <X className="h-4 w-4" />
@@ -169,6 +195,31 @@ export function TaskModal({
               autoFocus
               className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Task Color
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {TASK_COLOR_PALETTE.map((c) => {
+                const selected = color.toUpperCase() === c.toUpperCase();
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setColor(c)}
+                    style={{ backgroundColor: c }}
+                    aria-label={`Select task color ${c}`}
+                    className={`flex h-6 w-6 items-center justify-center rounded-md transition-transform hover:scale-110 ${
+                      selected ? 'ring-2 ring-slate-900 ring-offset-2' : ''
+                    }`}
+                  >
+                    {selected && <Check className="h-3.5 w-3.5 text-white" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div>
@@ -360,7 +411,7 @@ export function TaskModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

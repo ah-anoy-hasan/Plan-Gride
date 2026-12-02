@@ -1,4 +1,5 @@
 import { FormEvent, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
@@ -167,7 +168,12 @@ export function AuthView({
   if (unverifiedUser) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-7 space-y-5">
+        <motion.div
+          initial={{ opacity: 0, y: 10, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-7 space-y-5 shadow-xs"
+        >
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-700 text-white">
               <MailCheck className="h-4 w-4" />
@@ -226,14 +232,19 @@ export function AuthView({
               </button>
             </div>
           </div>
-        </div>
+        </motion.div>
       </div>
     );
   }
 
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-7 space-y-5">
+      <motion.div
+        initial={{ opacity: 0, y: 10, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-7 space-y-5 shadow-xs"
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-700 text-white">
@@ -244,19 +255,26 @@ export function AuthView({
             </span>
           </div>
 
-          <div className="inline-flex rounded-md bg-slate-100 p-0.5 text-xs">
+          <div className="inline-flex rounded-md bg-slate-100 p-0.5 text-xs relative">
             <button
               type="button"
               onClick={() => {
                 setMode('signup');
                 setError('');
               }}
-              className={`rounded px-2.5 py-1 font-medium transition-colors ${
+              className={`relative z-10 rounded px-2.5 py-1 font-medium transition-colors ${
                 mode === 'signup'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'text-slate-900'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
+              {mode === 'signup' && (
+                <motion.span
+                  layoutId="auth-mode-indicator"
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                  className="absolute inset-0 -z-10 rounded bg-white shadow-xs"
+                />
+              )}
               Create Account
             </button>
             <button
@@ -265,12 +283,19 @@ export function AuthView({
                 setMode('signin');
                 setError('');
               }}
-              className={`rounded px-2.5 py-1 font-medium transition-colors ${
+              className={`relative z-10 rounded px-2.5 py-1 font-medium transition-colors ${
                 mode === 'signin'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'text-slate-900'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
+              {mode === 'signin' && (
+                <motion.span
+                  layoutId="auth-mode-indicator"
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                  className="absolute inset-0 -z-10 rounded bg-white shadow-xs"
+                />
+              )}
               Sign In
             </button>
           </div>
@@ -401,7 +426,7 @@ export function AuthView({
           </svg>
           Continue with Google
         </button>
-      </div>
+      </motion.div>
     </div>
   );
 }

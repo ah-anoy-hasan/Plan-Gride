@@ -51,10 +51,11 @@ service cloud.firestore {
 
     function isValidProject(data, projectId) {
       return data.keys().hasAll(['id', 'name', 'mode', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'name', 'description', 'mode', 'ownerId', 'memberUids', 'inviteLinkId', 'lastInviteId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'description', 'mode', 'color', 'ownerId', 'memberUids', 'inviteLinkId', 'lastInviteId', 'createdAt', 'updatedAt']) &&
         data.id == projectId &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        (!('color' in data) || (data.color is string && data.color.size() >= 1 && data.color.size() <= 20)) &&
         data.mode in ['solo', 'group'] &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
         data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
@@ -84,19 +85,21 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'projectId', 'title', 'assigneeUids', 'assignedDate',
-          'dueDate', 'status', 'progress', 'notes', 'createdByUid',
+          'id', 'projectId', 'title', 'color', 'assigneeUids', 'assignedDate',
+          'dueDate', 'completedDate', 'status', 'progress', 'notes', 'createdByUid',
           'updatedByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.id == taskId &&
         data.projectId == projectId &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        (!('color' in data) || (data.color is string && data.color.size() >= 1 && data.color.size() <= 20)) &&
         data.assigneeUids is list && data.assigneeUids.size() <= 50 &&
         (data.assigneeUids.size() == 0 || data.assigneeUids[0] is string) &&
         data.assignedDate is string && data.assignedDate.size() == 10 &&
         data.assignedDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
         data.dueDate is string && data.dueDate.size() == 10 &&
         data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        (!('completedDate' in data) || (data.completedDate is string && data.completedDate.size() <= 10)) &&
         data.status in ['not_started', 'in_progress', 'completed'] &&
         data.progress is number && data.progress >= 0 && data.progress <= 100 &&
         (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
@@ -174,10 +177,10 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Action 1: Member updates project metadata (name, description, mode)
+          // Action 1: Member updates project metadata (name, description, mode, color)
           (
             request.auth.uid in existing().memberUids &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'mode', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'mode', 'color', 'updatedAt'])
           )
           ||
           // Action 2: Project Creator ONLY removes another member or rotates inviteLinkId
@@ -264,8 +267,8 @@ service cloud.firestore {
           incoming().updatedByUid == request.auth.uid &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'assigneeUids', 'assignedDate', 'dueDate',
-            'status', 'progress', 'notes', 'updatedByUid', 'updatedAt'
+            'title', 'color', 'assigneeUids', 'assignedDate', 'dueDate',
+            'completedDate', 'status', 'progress', 'notes', 'updatedByUid', 'updatedAt'
           ]);
 
         allow delete: if isVerified() &&
@@ -288,7 +291,6 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         request.auth.uid in getAfter(/databases/$(database)/documents/projects/$(incoming().projectId)).data.memberUids;
 
-      // ONLY the project creator (or invite creator) can revoke an invite link
       allow update: if isVerified() &&
         isValidId(inviteId) &&
         isValidInvite(incoming(), inviteId) &&

@@ -1,4 +1,5 @@
 import { Share2, Menu, Plus, Search, X, LayoutList, GanttChart } from 'lucide-react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import { useEffect, useMemo, useState } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
@@ -29,6 +30,7 @@ import {
   updateTaskInProject,
   upsertUserProfile,
 } from './services/firestoreService';
+import { getFallbackColor, PROJECT_COLOR_PALETTE } from './data/seedData';
 import { AuthView } from './components/AuthView';
 import { Sidebar } from './components/Sidebar';
 import { RegularTaskView } from './components/RegularTaskView';
@@ -71,7 +73,7 @@ export default function App() {
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [tasks, setTasks] = useState<ProjectTask[]>([]);
 
-  const [viewMode, setViewMode] = useState<ViewMode>('regular');
+  const [viewMode, setViewMode] = useState<ViewMode>('gantt');
   const [searchQuery, setSearchQuery] = useState('');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -132,6 +134,7 @@ export default function App() {
       } else {
         setUserProfile(null);
         setProjects([]);
+        setActiveProjectId('');
         setMembers([]);
         setTasks([]);
       }
@@ -159,6 +162,7 @@ export default function App() {
             name: String(data.name || ''),
             description: data.description ? String(data.description) : undefined,
             mode: data.mode === 'solo' ? 'solo' : 'group',
+            color: data.color ? String(data.color) : undefined,
             ownerId: String(data.ownerId || ''),
             memberUids: Array.isArray(data.memberUids)
               ? data.memberUids.map(String)
@@ -235,11 +239,15 @@ export default function App() {
               id: d.id,
               projectId: String(data.projectId || activeProject.id),
               title: String(data.title || ''),
+              color: data.color ? String(data.color) : undefined,
               assigneeUids: Array.isArray(data.assigneeUids)
                 ? data.assigneeUids.map(String)
                 : [],
               assignedDate: String(data.assignedDate || ''),
               dueDate: String(data.dueDate || ''),
+              completedDate: data.completedDate
+                ? String(data.completedDate)
+                : undefined,
               status:
                 data.status === 'completed' || data.status === 'in_progress'
                   ? data.status
@@ -365,26 +373,39 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
-        Loading workspace...
-      </div>
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
+          Loading workspace...
+        </div>
+      </MotionConfig>
     );
   }
 
   if (!firebaseUser || !firebaseUser.emailVerified || !userProfile) {
     return (
-      <AuthView
-        unverifiedUser={
-          firebaseUser && !firebaseUser.emailVerified ? firebaseUser : null
-        }
-        inviteProjectName={inviteParams.projectName}
-        onAuthComplete={hydrateVerifiedUser}
-      />
+      <MotionConfig reducedMotion="user">
+        <AuthView
+          unverifiedUser={
+            firebaseUser && !firebaseUser.emailVerified ? firebaseUser : null
+          }
+          inviteProjectName={inviteParams.projectName}
+          onAuthComplete={hydrateVerifiedUser}
+        />
+      </MotionConfig>
     );
   }
 
+  const activeProjectColor = activeProject
+    ? getFallbackColor(
+        activeProject.color,
+        activeProject.id,
+        PROJECT_COLOR_PALETTE
+      )
+    : '#1D4ED8';
+
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900">
+    <MotionConfig reducedMotion="user">
+      <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900">
       <Sidebar
         projects={projects}
         activeProject={activeProject}
@@ -424,7 +445,10 @@ export default function App() {
           showToast('Member removed');
         }}
         onOpenProfile={() => setProfileModalOpen(true)}
-        onSignOut={() => signOut(auth)}
+        onSignOut={() => {
+          setActiveProjectId('');
+          return signOut(auth);
+        }}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
       />
@@ -451,6 +475,13 @@ export default function App() {
               <span className="text-slate-300" aria-hidden="true">
                 /
               </span>
+              {activeProject && (
+                <span
+                  style={{ backgroundColor: activeProjectColor }}
+                  className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                  aria-hidden="true"
+                />
+              )}
               <span className="truncate font-display font-semibold text-slate-900">
                 {activeProject ? activeProject.name : 'Workspace'}
               </span>
@@ -495,48 +526,56 @@ export default function App() {
             </div>
           )}
 
-          {pendingInvite && (
-            <div className="rounded-lg border border-blue-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="font-display text-sm font-semibold text-slate-900">
-                  Join &ldquo;{pendingInvite.projectName}&rdquo;
+          <AnimatePresence>
+            {pendingInvite && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18 }}
+                className="rounded-lg border border-blue-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="space-y-1">
+                  <div className="font-display text-sm font-semibold text-slate-900">
+                    Join &ldquo;{pendingInvite.projectName}&rdquo;
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    Shared by {pendingInvite.invitedByName} · Joining as{' '}
+                    {userProfile.email}
+                  </div>
+                  {inviteError && (
+                    <div className="text-xs text-red-600">{inviteError}</div>
+                  )}
                 </div>
-                <div className="text-xs text-slate-600">
-                  Shared by {pendingInvite.invitedByName} · Joining as{' '}
-                  {userProfile.email}
-                </div>
-                {inviteError && (
-                  <div className="text-xs text-red-600">{inviteError}</div>
-                )}
-              </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={joinName}
-                  onChange={(e) => setJoinName(e.target.value)}
-                  placeholder="Your display name"
-                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  disabled={joiningInvite}
-                  onClick={handleAcceptPendingInvite}
-                  className="rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-                >
-                  {joiningInvite ? 'Joining...' : 'Join Project'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDismissInvite}
-                  className="p-1.5 text-slate-400 hover:text-slate-700"
-                  aria-label="Dismiss invitation"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={joinName}
+                    onChange={(e) => setJoinName(e.target.value)}
+                    placeholder="Your display name"
+                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={joiningInvite}
+                    onClick={handleAcceptPendingInvite}
+                    className="rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap transition-colors"
+                  >
+                    {joiningInvite ? 'Joining...' : 'Join Project'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDismissInvite}
+                    className="p-1.5 text-slate-400 hover:text-slate-700 transition-colors"
+                    aria-label="Dismiss invitation"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {!activeProject ? (
             <div className="rounded-lg border border-slate-200 bg-white px-6 py-16 text-center">
@@ -549,7 +588,7 @@ export default function App() {
                   onClick={() =>
                     setProjectModalState({ open: true, project: null })
                   }
-                  className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800"
+                  className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-4 py-2 text-xs font-medium text-white hover:bg-blue-800 transition-colors"
                 >
                   <Plus className="h-4 w-4" />
                   New Project
@@ -559,8 +598,13 @@ export default function App() {
           ) : (
             <>
               <div className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <div className="flex flex-wrap items-baseline gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span
+                      style={{ backgroundColor: activeProjectColor }}
+                      className="h-3.5 w-3.5 shrink-0 rounded-[4px]"
+                      aria-hidden="true"
+                    />
                     <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
                       {activeProject.name}
                     </h1>
@@ -575,36 +619,52 @@ export default function App() {
                   <div
                     role="tablist"
                     aria-label="Project view mode"
-                    className="inline-flex items-center rounded-lg bg-slate-200/70 p-1 self-start"
+                    className="inline-flex items-center rounded-lg bg-slate-200/70 p-1 self-start relative"
                   >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={viewMode === 'regular'}
-                      onClick={() => setViewMode('regular')}
-                      className={`inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        viewMode === 'regular'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <LayoutList className="h-3.5 w-3.5" />
-                      Regular View
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={viewMode === 'gantt'}
-                      onClick={() => setViewMode('gantt')}
-                      className={`inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        viewMode === 'gantt'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <GanttChart className="h-3.5 w-3.5" />
-                      Gantt Chart View
-                    </button>
+                    {(
+                      [
+                        {
+                          id: 'gantt',
+                          label: 'Gantt Chart View',
+                          Icon: GanttChart,
+                        },
+                        {
+                          id: 'regular',
+                          label: 'Regular View',
+                          Icon: LayoutList,
+                        },
+                      ] as const
+                    ).map(({ id, label, Icon }) => {
+                      const active = viewMode === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setViewMode(id)}
+                          className={`relative z-10 inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            active
+                              ? 'text-slate-900'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="view-mode-indicator"
+                              transition={{
+                                type: 'spring',
+                                stiffness: 460,
+                                damping: 36,
+                              }}
+                              className="absolute inset-0 -z-10 rounded-md bg-white shadow-xs"
+                            />
+                          )}
+                          <Icon className="h-3.5 w-3.5" />
+                          {label}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -615,7 +675,7 @@ export default function App() {
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Search tasks..."
-                        className="w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                        className="h-8 w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                       />
                     </div>
 
@@ -623,7 +683,7 @@ export default function App() {
                       aria-label="Filter by assignee"
                       value={assigneeFilter}
                       onChange={(e) => setAssigneeFilter(e.target.value)}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
+                      className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                     >
                       <option value="all">All Assignees</option>
                       {members.map((m) => (
@@ -637,7 +697,7 @@ export default function App() {
                       aria-label="Filter by status"
                       value={statusFilter}
                       onChange={(e) => setStatusFilter(e.target.value)}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
+                      className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                     >
                       <option value="all">All Statuses</option>
                       <option value="not_started">Not Started</option>
@@ -649,7 +709,7 @@ export default function App() {
                       aria-label="Sort tasks"
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value as SortOption)}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
+                      className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                     >
                       <option value="deadline_asc">Deadline</option>
                       <option value="assigned_asc">Assigned Date</option>
@@ -659,133 +719,178 @@ export default function App() {
                 </div>
               </div>
 
-              {viewMode === 'regular' ? (
-                <RegularTaskView
-                  tasks={filteredTasks}
-                  members={members}
-                  onToggleComplete={(task) =>
-                    toggleTaskCompleteInProject(
-                      activeProject.id,
-                      task,
-                      userProfile.uid
-                    )
-                  }
-                  onQuickProgress={(task, progress) =>
-                    quickUpdateTaskProgress(
-                      activeProject.id,
-                      task.id,
-                      userProfile.uid,
-                      progress
-                    )
-                  }
-                  onEditTask={(task) => setTaskModalState({ open: true, task })}
-                  onDeleteTask={(taskId) =>
-                    deleteTaskInProject(activeProject.id, taskId)
-                  }
-                  onCreateTask={() =>
-                    setTaskModalState({ open: true, task: null })
-                  }
-                  hasFilters={hasFilters}
-                  onClearFilters={clearFilters}
-                />
-              ) : (
-                <GanttChartView
-                  tasks={filteredTasks}
-                  members={members}
-                  onEditTask={(task) => setTaskModalState({ open: true, task })}
-                  onCreateTask={() =>
-                    setTaskModalState({ open: true, task: null })
-                  }
-                  hasFilters={hasFilters}
-                  onClearFilters={clearFilters}
-                />
-              )}
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={`${activeProject.id}-${viewMode}`}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  {viewMode === 'regular' ? (
+                    <RegularTaskView
+                      tasks={filteredTasks}
+                      members={members}
+                      onToggleComplete={(task) =>
+                        toggleTaskCompleteInProject(
+                          activeProject.id,
+                          task,
+                          userProfile.uid
+                        )
+                      }
+                      onQuickProgress={(task, progress) =>
+                        quickUpdateTaskProgress(
+                          activeProject.id,
+                          task.id,
+                          userProfile.uid,
+                          progress
+                        )
+                      }
+                      onEditTask={(task) =>
+                        setTaskModalState({ open: true, task })
+                      }
+                      onDeleteTask={(taskId) =>
+                        deleteTaskInProject(activeProject.id, taskId)
+                      }
+                      onCreateTask={() =>
+                        setTaskModalState({ open: true, task: null })
+                      }
+                      hasFilters={hasFilters}
+                      onClearFilters={clearFilters}
+                    />
+                  ) : (
+                    <GanttChartView
+                      tasks={filteredTasks}
+                      members={members}
+                      onEditTask={(task) =>
+                        setTaskModalState({ open: true, task })
+                      }
+                      onCreateTask={() =>
+                        setTaskModalState({ open: true, task: null })
+                      }
+                      hasFilters={hasFilters}
+                      onClearFilters={clearFilters}
+                    />
+                  )}
+                </motion.div>
+              </AnimatePresence>
             </>
           )}
         </main>
       </div>
 
-      {taskModalState.open && activeProject && (
-        <TaskModal
-          task={taskModalState.task}
-          members={members}
-          currentUid={userProfile.uid}
-          onClose={() => setTaskModalState({ open: false, task: null })}
-          onOpenInvite={() => setInviteModalOpen(true)}
-          onSave={async (data, existingId) => {
-            if (existingId) {
-              await updateTaskInProject(
-                activeProject.id,
-                existingId,
-                userProfile.uid,
-                data
-              );
-              showToast('Task updated');
-            } else {
-              await createTaskInProject(
-                activeProject.id,
-                userProfile.uid,
-                data
-              );
-              showToast('Task created');
+      <AnimatePresence>
+        {taskModalState.open && activeProject && (
+          <TaskModal
+            key={taskModalState.task?.id ?? 'new-task'}
+            task={taskModalState.task}
+            existingTasks={tasks}
+            members={members}
+            currentUid={userProfile.uid}
+            onClose={() => setTaskModalState({ open: false, task: null })}
+            onOpenInvite={() => setInviteModalOpen(true)}
+            onSave={async (data, existingId) => {
+              if (existingId) {
+                await updateTaskInProject(
+                  activeProject.id,
+                  existingId,
+                  userProfile.uid,
+                  data
+                );
+                showToast('Task updated');
+              } else {
+                await createTaskInProject(
+                  activeProject.id,
+                  userProfile.uid,
+                  data,
+                  tasks.map((t) => t.color)
+                );
+                showToast('Task created');
+              }
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {projectModalState.open && (
+          <ProjectModal
+            key={projectModalState.project?.id ?? 'new-project'}
+            project={projectModalState.project}
+            existingProjects={projects}
+            onClose={() =>
+              setProjectModalState({ open: false, project: null })
             }
-          }}
-        />
-      )}
+            onSave={async (data, existingId) => {
+              if (existingId) {
+                await updateProjectDetails(existingId, data);
+                showToast('Project updated');
+              } else {
+                const newId = await createProjectWithOwner(
+                  userProfile,
+                  data,
+                  projects.map((p) => p.color)
+                );
+                setActiveProjectId(newId);
+                showToast('Project created');
+              }
+            }}
+          />
+        )}
+      </AnimatePresence>
 
-      {projectModalState.open && (
-        <ProjectModal
-          project={projectModalState.project}
-          onClose={() => setProjectModalState({ open: false, project: null })}
-          onSave={async (data, existingId) => {
-            if (existingId) {
-              await updateProjectDetails(existingId, data);
-              showToast('Project updated');
-            } else {
-              const newId = await createProjectWithOwner(userProfile, data);
-              setActiveProjectId(newId);
-              showToast('Project created');
-            }
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {inviteModalOpen && activeProject && (
+          <InviteModal
+            key={activeProject.id}
+            project={activeProject}
+            currentUser={{
+              uid: userProfile.uid,
+              displayName: userProfile.displayName,
+            }}
+            onClose={() => setInviteModalOpen(false)}
+            onCopied={() => showToast('Invite link copied')}
+          />
+        )}
+      </AnimatePresence>
 
-      {inviteModalOpen && activeProject && (
-        <InviteModal
-          project={activeProject}
-          currentUser={{
-            uid: userProfile.uid,
-            displayName: userProfile.displayName,
-          }}
-          onClose={() => setInviteModalOpen(false)}
-          onCopied={() => showToast('Invite link copied')}
-        />
-      )}
-
-      {profileModalOpen && (
-        <ProfileModal
-          profile={userProfile}
-          onClose={() => setProfileModalOpen(false)}
-          onSaveName={async (newName) => {
-            await updateDisplayNameAcrossProjects(
-              userProfile.uid,
-              newName,
-              projects.map((p) => p.id)
-            );
-            setUserProfile((prev) =>
-              prev ? { ...prev, displayName: newName } : prev
-            );
-            showToast('Profile name updated');
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {profileModalOpen && (
+          <ProfileModal
+            key={userProfile.uid}
+            profile={userProfile}
+            onClose={() => setProfileModalOpen(false)}
+            onSaveName={async (newName) => {
+              await updateDisplayNameAcrossProjects(
+                userProfile.uid,
+                newName,
+                projects.map((p) => p.id)
+              );
+              setUserProfile((prev) =>
+                prev ? { ...prev, displayName: newName } : prev
+              );
+              showToast('Profile name updated');
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Subtle Toast Confirmation */}
-      {toastMessage && (
-        <div className="fixed bottom-4 right-4 z-50 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-md">
-          {toastMessage}
-        </div>
-      )}
-    </div>
+      <AnimatePresence>
+        {toastMessage && (
+          <motion.div
+            key={toastMessage}
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            className="fixed bottom-4 right-4 z-50 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-md"
+          >
+            {toastMessage}
+          </motion.div>
+        )}
+      </AnimatePresence>
+      </div>
+    </MotionConfig>
   );
 }

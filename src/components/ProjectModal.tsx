@@ -1,15 +1,19 @@
 import { useState, FormEvent } from 'react';
-import { X, User, Users } from 'lucide-react';
+import { motion } from 'motion/react';
+import { X, User, Users, Check } from 'lucide-react';
 import { Project, ProjectMode } from '../types/project';
+import { PROJECT_COLOR_PALETTE, pickUniqueColor } from '../data/seedData';
 
 interface ProjectModalProps {
   project: Project | null;
+  existingProjects: Project[];
   onClose: () => void;
   onSave: (
     data: {
       name: string;
       description?: string;
       mode: ProjectMode;
+      color: string;
     },
     existingId?: string
   ) => Promise<void>;
@@ -17,12 +21,21 @@ interface ProjectModalProps {
 
 export function ProjectModal({
   project,
+  existingProjects,
   onClose,
   onSave,
 }: ProjectModalProps) {
+  const defaultColor =
+    project?.color ||
+    pickUniqueColor(
+      existingProjects.map((p) => p.color),
+      PROJECT_COLOR_PALETTE
+    );
+
   const [name, setName] = useState(project?.name ?? '');
   const [description, setDescription] = useState(project?.description ?? '');
   const [mode, setMode] = useState<ProjectMode>(project?.mode ?? 'group');
+  const [color, setColor] = useState<string>(defaultColor);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -40,6 +53,7 @@ export function ProjectModal({
           name: name.trim(),
           description: description.trim() || undefined,
           mode,
+          color,
         },
         project?.id
       );
@@ -52,11 +66,21 @@ export function ProjectModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
-      <div
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.15 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40"
+    >
+      <motion.div
         role="dialog"
         aria-modal="true"
         aria-labelledby="project-modal-title"
+        initial={{ opacity: 0, scale: 0.97, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 6 }}
+        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         className="w-full max-w-md rounded-lg border border-slate-200 bg-white shadow-lg overflow-hidden"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
@@ -102,6 +126,31 @@ export function ProjectModal({
               autoFocus
               className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Project Color
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {PROJECT_COLOR_PALETTE.map((c) => {
+                const selected = color.toUpperCase() === c.toUpperCase();
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setColor(c)}
+                    style={{ backgroundColor: c }}
+                    aria-label={`Select project color ${c}`}
+                    className={`flex h-6 w-6 items-center justify-center rounded-md transition-transform hover:scale-110 ${
+                      selected ? 'ring-2 ring-slate-900 ring-offset-2' : ''
+                    }`}
+                  >
+                    {selected && <Check className="h-3.5 w-3.5 text-white" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div>
@@ -170,7 +219,7 @@ export function ProjectModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

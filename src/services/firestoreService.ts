@@ -24,7 +24,12 @@ import {
   TeamMember,
 } from '../types/project';
 import { addDaysISO, getTodayISO } from '../utils/dateUtils';
-import { MEMBER_COLOR_PALETTE } from '../data/seedData';
+import {
+  MEMBER_COLOR_PALETTE,
+  PROJECT_COLOR_PALETTE,
+  TASK_COLOR_PALETTE,
+  pickUniqueColor,
+} from '../data/seedData';
 
 function generateSafeId(prefix: string): string {
   const rand =
@@ -111,13 +116,22 @@ export async function updateDisplayNameAcrossProjects(
 
 export async function createProjectWithOwner(
   user: { uid: string; email: string; displayName: string },
-  input: { name: string; description?: string; mode: ProjectMode }
+  input: {
+    name: string;
+    description?: string;
+    mode: ProjectMode;
+    color?: string;
+  },
+  existingColors: (string | undefined)[] = []
 ): Promise<string> {
   const projectId = generateSafeId('proj');
   const inviteId = generateSafeId('inv');
   const projectPath = `projects/${projectId}`;
   const cleanName = clampString(input.name, 120);
   const cleanDesc = clampString(input.description || '', 400);
+  const projectColor =
+    input.color ||
+    pickUniqueColor(existingColors, PROJECT_COLOR_PALETTE, projectId);
 
   try {
     const batch = writeBatch(db);
@@ -130,6 +144,7 @@ export async function createProjectWithOwner(
       name: cleanName,
       ...(cleanDesc ? { description: cleanDesc } : {}),
       mode: input.mode,
+      color: projectColor,
       ownerId: user.uid,
       memberUids: [user.uid],
       inviteLinkId: inviteId,
@@ -187,6 +202,7 @@ export async function createStarterProjectIfEmpty(user: {
       id: projectId,
       name: 'Launch Plan',
       mode: 'solo',
+      color: PROJECT_COLOR_PALETTE[0],
       ownerId: user.uid,
       memberUids: [user.uid],
       inviteLinkId: inviteId,
@@ -217,18 +233,29 @@ export async function createStarterProjectIfEmpty(user: {
 
     const starterTasks = [
       {
-        title: 'Define project milestones & deliverables',
-        assignedDate: addDaysISO(today, -4),
-        dueDate: addDaysISO(today, 2),
-        status: 'in_progress' as TaskStatus,
-        progress: 60,
+        title: 'Project brief & scope sign-off',
+        assignedDate: addDaysISO(today, -6),
+        dueDate: addDaysISO(today, 1),
+        completedDate: today,
+        status: 'completed' as TaskStatus,
+        progress: 100,
+        color: TASK_COLOR_PALETTE[0],
       },
       {
-        title: 'Share project link & assign tasks',
-        assignedDate: addDaysISO(today, -1),
-        dueDate: addDaysISO(today, 5),
+        title: 'Core milestones & deliverables',
+        assignedDate: addDaysISO(today, -3),
+        dueDate: addDaysISO(today, 4),
+        status: 'in_progress' as TaskStatus,
+        progress: 55,
+        color: TASK_COLOR_PALETTE[1],
+      },
+      {
+        title: 'Upcoming rollout checklist',
+        assignedDate: addDaysISO(today, 3),
+        dueDate: addDaysISO(today, 8),
         status: 'not_started' as TaskStatus,
         progress: 0,
+        color: TASK_COLOR_PALETTE[2],
       },
     ];
 
@@ -238,9 +265,11 @@ export async function createStarterProjectIfEmpty(user: {
         id: taskId,
         projectId,
         title: item.title,
+        color: item.color,
         assigneeUids: [user.uid],
         assignedDate: item.assignedDate,
         dueDate: item.dueDate,
+        ...(item.completedDate ? { completedDate: item.completedDate } : {}),
         status: item.status,
         progress: item.progress,
         createdByUid: user.uid,
@@ -259,7 +288,7 @@ export async function createStarterProjectIfEmpty(user: {
 
 export async function updateProjectDetails(
   projectId: string,
-  input: { name: string; description?: string; mode: ProjectMode }
+  input: { name: string; description?: string; mode: ProjectMode; color?: string }
 ): Promise<void> {
   const path = `projects/${projectId}`;
   try {
@@ -267,6 +296,7 @@ export async function updateProjectDetails(
       name: clampString(input.name, 120),
       description: clampString(input.description || '', 400),
       mode: input.mode,
+      ...(input.color ? { color: input.color } : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -308,26 +338,34 @@ export async function createTaskInProject(
   uid: string,
   data: {
     title: string;
+    color?: string;
     assigneeUids: string[];
     assignedDate: string;
     dueDate: string;
     status: TaskStatus;
     progress: number;
     notes?: string;
-  }
+  },
+  existingTaskColors: (string | undefined)[] = []
 ): Promise<string> {
   const taskId = generateSafeId('task');
   const path = `projects/${projectId}/tasks/${taskId}`;
   const cleanNotes = clampString(data.notes || '', 1000);
+  const taskColor =
+    data.color ||
+    pickUniqueColor(existingTaskColors, TASK_COLOR_PALETTE, taskId);
+  const completedDate = data.status === 'completed' ? getTodayISO() : '';
 
   try {
     await setDoc(doc(db, 'projects', projectId, 'tasks', taskId), {
       id: taskId,
       projectId,
       title: clampString(data.title, 180),
+      color: taskColor,
       assigneeUids: data.assigneeUids.slice(0, 50),
       assignedDate: data.assignedDate,
       dueDate: data.dueDate,
+      ...(completedDate ? { completedDate } : {}),
       status: data.status,
       progress: Math.max(0, Math.min(100, Math.round(data.progress))),
       ...(cleanNotes ? { notes: cleanNotes } : {}),
@@ -348,23 +386,31 @@ export async function updateTaskInProject(
   uid: string,
   data: {
     title: string;
+    color?: string;
     assigneeUids: string[];
     assignedDate: string;
     dueDate: string;
     status: TaskStatus;
     progress: number;
     notes?: string;
+    completedDate?: string;
   }
 ): Promise<void> {
   const path = `projects/${projectId}/tasks/${taskId}`;
   const cleanNotes = clampString(data.notes || '', 1000);
+  const completedDate =
+    data.status === 'completed'
+      ? data.completedDate || getTodayISO()
+      : '';
 
   try {
     await updateDoc(doc(db, 'projects', projectId, 'tasks', taskId), {
       title: clampString(data.title, 180),
+      ...(data.color ? { color: data.color } : {}),
       assigneeUids: data.assigneeUids.slice(0, 50),
       assignedDate: data.assignedDate,
       dueDate: data.dueDate,
+      completedDate,
       status: data.status,
       progress: Math.max(0, Math.min(100, Math.round(data.progress))),
       notes: cleanNotes,
@@ -386,10 +432,12 @@ export async function quickUpdateTaskProgress(
   const clamped = Math.max(0, Math.min(100, Math.round(progress)));
   const status: TaskStatus =
     clamped === 100 ? 'completed' : clamped === 0 ? 'not_started' : 'in_progress';
+  const completedDate = status === 'completed' ? getTodayISO() : '';
   try {
     await updateDoc(doc(db, 'projects', projectId, 'tasks', taskId), {
       progress: clamped,
       status,
+      completedDate,
       updatedByUid: uid,
       updatedAt: serverTimestamp(),
     });
@@ -409,6 +457,7 @@ export async function toggleTaskCompleteInProject(
     await updateDoc(doc(db, 'projects', projectId, 'tasks', task.id), {
       status: nextDone ? 'completed' : 'in_progress',
       progress: nextDone ? 100 : task.progress === 100 ? 50 : task.progress,
+      completedDate: nextDone ? getTodayISO() : '',
       updatedByUid: uid,
       updatedAt: serverTimestamp(),
     });
