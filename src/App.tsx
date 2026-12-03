@@ -39,6 +39,11 @@ import { TaskModal } from './components/TaskModal';
 import { ProjectModal } from './components/ProjectModal';
 import { InviteModal } from './components/InviteModal';
 import { ProfileModal } from './components/ProfileModal';
+import {
+  EmailNotifyModal,
+  PendingAssignmentEmail,
+} from './components/EmailNotifyModal';
+import { clearGmailAccessToken } from './services/gmailService';
 
 type SortOption = 'deadline_asc' | 'assigned_asc' | 'title_asc';
 
@@ -94,6 +99,8 @@ export default function App() {
 
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [pendingAssignmentEmail, setPendingAssignmentEmail] =
+    useState<PendingAssignmentEmail | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -132,6 +139,7 @@ export default function App() {
       if (user && user.emailVerified) {
         await hydrateVerifiedUser(user);
       } else {
+        clearGmailAccessToken();
         setUserProfile(null);
         setProjects([]);
         setActiveProjectId('');
@@ -446,6 +454,7 @@ export default function App() {
         }}
         onOpenProfile={() => setProfileModalOpen(true)}
         onSignOut={() => {
+          clearGmailAccessToken();
           setActiveProjectId('');
           return signOut(auth);
         }}
@@ -790,6 +799,16 @@ export default function App() {
             onClose={() => setTaskModalState({ open: false, task: null })}
             onOpenInvite={() => setInviteModalOpen(true)}
             onSave={async (data, existingId) => {
+              const previousAssignees = existingId
+                ? tasks.find((t) => t.id === existingId)?.assigneeUids ?? []
+                : [];
+              const newlyAssignedUids = data.assigneeUids.filter(
+                (uid) => !previousAssignees.includes(uid)
+              );
+              const notifyRecipients = members.filter(
+                (m) => newlyAssignedUids.includes(m.uid) && Boolean(m.email)
+              );
+
               if (existingId) {
                 await updateTaskInProject(
                   activeProject.id,
@@ -807,7 +826,33 @@ export default function App() {
                 );
                 showToast('Task created');
               }
+
+              if (notifyRecipients.length > 0) {
+                setPendingAssignmentEmail({
+                  projectName: activeProject.name,
+                  taskTitle: data.title,
+                  assignedDate: data.assignedDate,
+                  dueDate: data.dueDate,
+                  assignedByName: userProfile.displayName,
+                  recipients: notifyRecipients,
+                });
+              }
             }}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {pendingAssignmentEmail && (
+          <EmailNotifyModal
+            key={`${pendingAssignmentEmail.taskTitle}-${pendingAssignmentEmail.recipients.map((r) => r.uid).join(',')}`}
+            pending={pendingAssignmentEmail}
+            onClose={() => setPendingAssignmentEmail(null)}
+            onSent={(count) =>
+              showToast(
+                `Assignment email sent to ${count} ${count === 1 ? 'member' : 'members'}`
+              )
+            }
           />
         )}
       </AnimatePresence>

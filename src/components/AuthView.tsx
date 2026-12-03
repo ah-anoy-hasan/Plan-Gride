@@ -12,6 +12,7 @@ import {
 } from 'firebase/auth';
 import { FolderKanban, MailCheck, RefreshCw } from 'lucide-react';
 import { auth } from '../firebase';
+import { GMAIL_SCOPES, setGmailAccessToken } from '../services/gmailService';
 
 interface AuthViewProps {
   unverifiedUser: User | null;
@@ -114,7 +115,14 @@ export function AuthView({
     setLoading(true);
     try {
       const provider = new GoogleAuthProvider();
+      for (const scope of GMAIL_SCOPES) {
+        provider.addScope(scope);
+      }
       const cred = await signInWithPopup(auth, provider);
+      const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+      if (oauthCred?.accessToken) {
+        setGmailAccessToken(oauthCred.accessToken);
+      }
       await onAuthComplete(cred.user);
     } catch (err: unknown) {
       const code =

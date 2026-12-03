@@ -3,10 +3,10 @@
   "appId": "1:263195184757:web:0d5bb779a7bfd94e90723c",
   "apiKey": "AIzaSyDkessUWoXSraDvNM0J5o58SNQPlMUinGo",
   "authDomain": "gen-lang-client-0011106488.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-plangrid-344ceec5-80ab-4288-84e6-4f1b4dfb308f",
   "storageBucket": "gen-lang-client-0011106488.firebasestorage.app",
   "messagingSenderId": "263195184757",
   "measurementId": "",
   "oAuthClientId": "263195184757-cdtpflqrhbfvf5952eb43tndoh22ssu8.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "recaptchaSiteKey": "",
+  "firestoreDatabaseId": "ai-studio-plangrid-344ceec5-80ab-4288-84e6-4f1b4dfb308f"
 }
