@@ -345,6 +345,7 @@ export async function createTaskInProject(
     status: TaskStatus;
     progress: number;
     notes?: string;
+    completedDate?: string;
   },
   existingTaskColors: (string | undefined)[] = []
 ): Promise<string> {
@@ -355,7 +356,7 @@ export async function createTaskInProject(
     data.color ||
     pickUniqueColor(existingTaskColors, TASK_COLOR_PALETTE, taskId);
   const normalizedStatus: TaskStatus =
-    data.status === 'completed' || data.progress >= 100
+    data.status === 'completed' || data.progress >= 100 || Boolean(data.completedDate)
       ? 'completed'
       : data.progress <= 0 && data.status === 'not_started'
       ? 'not_started'
@@ -364,7 +365,10 @@ export async function createTaskInProject(
     normalizedStatus === 'completed'
       ? 100
       : Math.max(0, Math.min(100, Math.round(data.progress)));
-  const completedDate = normalizedStatus === 'completed' ? getTodayISO() : '';
+  const completedDate =
+    normalizedStatus === 'completed'
+      ? data.completedDate || getTodayISO()
+      : '';
 
   try {
     await setDoc(doc(db, 'projects', projectId, 'tasks', taskId), {

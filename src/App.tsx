@@ -712,7 +712,7 @@ export default function App() {
                       className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                     >
                       <option value="deadline_asc">Deadline</option>
-                      <option value="assigned_asc">Assigned Date</option>
+                      <option value="assigned_asc">Starting Date</option>
                       <option value="title_asc">Name</option>
                     </select>
                   </div>

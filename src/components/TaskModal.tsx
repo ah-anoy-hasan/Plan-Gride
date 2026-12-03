@@ -4,6 +4,7 @@ import { X, Check, UserPlus } from 'lucide-react';
 import { ProjectTask, TaskStatus, TeamMember } from '../types/project';
 import {
   addDaysISO,
+  diffDays,
   getMemberInitials,
   getPassedInfo,
   getRemainingInfo,
@@ -62,6 +63,9 @@ export function TaskModal({
   const [dueDate, setDueDate] = useState(
     task?.dueDate ?? addDaysISO(todayISO, 7)
   );
+  const [completedDate, setCompletedDate] = useState(
+    task?.completedDate || (task?.status === 'completed' ? task.dueDate : '')
+  );
   const [status, setStatus] = useState<TaskStatus>(
     task?.status ?? 'not_started'
   );
@@ -80,9 +84,26 @@ export function TaskModal({
     setStatus(nextStatus);
     if (nextStatus === 'completed') {
       setProgress(100);
+      setCompletedDate((prev) => prev || todayISO);
     } else if (nextStatus === 'not_started') {
       setProgress(0);
-    } else if (progress === 0 || progress === 100) {
+      setCompletedDate('');
+    } else {
+      setCompletedDate('');
+      if (progress === 0 || progress === 100) {
+        setProgress(50);
+      }
+    }
+  };
+
+  const handleCompletedDateChange = (nextDate: string) => {
+    setCompletedDate(nextDate);
+    setError('');
+    if (nextDate) {
+      setStatus('completed');
+      setProgress(100);
+    } else if (status === 'completed') {
+      setStatus('in_progress');
       setProgress(50);
     }
   };
@@ -94,11 +115,11 @@ export function TaskModal({
       return;
     }
     if (!assignedDate || !dueDate) {
-      setError('Select both dates.');
+      setError('Select both starting date and deadline.');
       return;
     }
     if (dueDate < assignedDate) {
-      setError('Deadline cannot be earlier than the assigned date.');
+      setError('Deadline cannot be earlier than the starting date.');
       return;
     }
 
@@ -115,7 +136,7 @@ export function TaskModal({
           progress,
           notes: notes.trim() || undefined,
           completedDate:
-            status === 'completed' ? task?.completedDate : undefined,
+            status === 'completed' ? completedDate || todayISO : undefined,
         },
         task?.id
       );
@@ -127,12 +148,23 @@ export function TaskModal({
     }
   };
 
+  const isCompleted = status === 'completed' || progress >= 100;
+  const effectiveCompletionDate = isCompleted
+    ? completedDate || todayISO
+    : '';
   const passedPreview = assignedDate
-    ? getPassedInfo(assignedDate, todayISO)
+    ? getPassedInfo(
+        assignedDate,
+        effectiveCompletionDate || todayISO
+      )
     : null;
   const remainingPreview = dueDate
     ? getRemainingInfo(dueDate, todayISO, status)
     : null;
+  const previewOverdueDays =
+    dueDate && effectiveCompletionDate && effectiveCompletionDate > dueDate
+      ? diffDays(dueDate, effectiveCompletionDate)
+      : 0;
 
   return (
     <motion.div
@@ -272,13 +304,13 @@ export function TaskModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label
                 htmlFor="assigned-date"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                Assigned Date
+                Starting Date
               </label>
               <input
                 id="assigned-date"
@@ -288,7 +320,7 @@ export function TaskModal({
                   setAssignedDate(e.target.value);
                   setError('');
                 }}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
             <div>
@@ -306,7 +338,22 @@ export function TaskModal({
                   setDueDate(e.target.value);
                   setError('');
                 }}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="completed-date"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Completion Date
+              </label>
+              <input
+                id="completed-date"
+                type="date"
+                value={completedDate}
+                onChange={(e) => handleCompletedDateChange(e.target.value)}
+                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
           </div>
@@ -321,8 +368,24 @@ export function TaskModal({
                 |
               </span>
               <span>
-                Deadline:{' '}
-                <strong className="text-slate-900">{remainingPreview.text}</strong>
+                Status:{' '}
+                <strong
+                  className={
+                    isCompleted
+                      ? previewOverdueDays > 0
+                        ? 'text-red-600'
+                        : 'text-emerald-700'
+                      : remainingPreview.tone === 'danger'
+                      ? 'text-red-600'
+                      : 'text-slate-900'
+                  }
+                >
+                  {isCompleted
+                    ? previewOverdueDays > 0
+                      ? `Completed (+${previewOverdueDays}d overdue)`
+                      : 'Completed on time'
+                    : remainingPreview.text}
+                </strong>
               </span>
             </div>
           )}
@@ -368,9 +431,16 @@ export function TaskModal({
                 onChange={(e) => {
                   const val = Number(e.target.value);
                   setProgress(val);
-                  if (val === 100) setStatus('completed');
-                  else if (val === 0) setStatus('not_started');
-                  else setStatus('in_progress');
+                  if (val === 100) {
+                    setStatus('completed');
+                    setCompletedDate((prev) => prev || todayISO);
+                  } else if (val === 0) {
+                    setStatus('not_started');
+                    setCompletedDate('');
+                  } else {
+                    setStatus('in_progress');
+                    setCompletedDate('');
+                  }
                 }}
                 className="w-full accent-blue-700 mt-1.5"
               />
