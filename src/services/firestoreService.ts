@@ -354,7 +354,17 @@ export async function createTaskInProject(
   const taskColor =
     data.color ||
     pickUniqueColor(existingTaskColors, TASK_COLOR_PALETTE, taskId);
-  const completedDate = data.status === 'completed' ? getTodayISO() : '';
+  const normalizedStatus: TaskStatus =
+    data.status === 'completed' || data.progress >= 100
+      ? 'completed'
+      : data.progress <= 0 && data.status === 'not_started'
+      ? 'not_started'
+      : data.status;
+  const normalizedProgress =
+    normalizedStatus === 'completed'
+      ? 100
+      : Math.max(0, Math.min(100, Math.round(data.progress)));
+  const completedDate = normalizedStatus === 'completed' ? getTodayISO() : '';
 
   try {
     await setDoc(doc(db, 'projects', projectId, 'tasks', taskId), {
@@ -366,8 +376,8 @@ export async function createTaskInProject(
       assignedDate: data.assignedDate,
       dueDate: data.dueDate,
       ...(completedDate ? { completedDate } : {}),
-      status: data.status,
-      progress: Math.max(0, Math.min(100, Math.round(data.progress))),
+      status: normalizedStatus,
+      progress: normalizedProgress,
       ...(cleanNotes ? { notes: cleanNotes } : {}),
       createdByUid: uid,
       updatedByUid: uid,
@@ -398,8 +408,16 @@ export async function updateTaskInProject(
 ): Promise<void> {
   const path = `projects/${projectId}/tasks/${taskId}`;
   const cleanNotes = clampString(data.notes || '', 1000);
+  const normalizedStatus: TaskStatus =
+    data.status === 'completed' || data.progress >= 100
+      ? 'completed'
+      : data.status;
+  const normalizedProgress =
+    normalizedStatus === 'completed'
+      ? 100
+      : Math.max(0, Math.min(100, Math.round(data.progress)));
   const completedDate =
-    data.status === 'completed'
+    normalizedStatus === 'completed'
       ? data.completedDate || getTodayISO()
       : '';
 
@@ -411,8 +429,8 @@ export async function updateTaskInProject(
       assignedDate: data.assignedDate,
       dueDate: data.dueDate,
       completedDate,
-      status: data.status,
-      progress: Math.max(0, Math.min(100, Math.round(data.progress))),
+      status: normalizedStatus,
+      progress: normalizedProgress,
       notes: cleanNotes,
       updatedByUid: uid,
       updatedAt: serverTimestamp(),

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ProjectTask, TeamMember } from '../types/project';
 import {
+  diffDays,
   formatShortDate,
   getPassedInfo,
   getRemainingInfo,
@@ -93,17 +94,26 @@ export function RegularTaskView({
           </thead>
           <tbody className="divide-y divide-slate-200 text-sm">
             {tasks.map((task, idx) => {
+              const isCompleted =
+                task.status === 'completed' || task.progress >= 100;
+              const passed = getPassedInfo(task.assignedDate, todayISO);
+              const isFuture = !isCompleted && passed.isFuture;
               const remaining = getRemainingInfo(
                 task.dueDate,
                 todayISO,
-                task.status
+                isCompleted ? 'completed' : task.status
               );
-              const passed = getPassedInfo(task.assignedDate, todayISO);
-              const isFuture = passed.isFuture;
-              const isCompleted = task.status === 'completed';
-              const isFinishedOnTime =
-                isCompleted &&
-                (!task.completedDate || task.completedDate <= task.dueDate);
+              const overdueRefDate =
+                isCompleted && task.completedDate
+                  ? task.completedDate
+                  : isCompleted
+                  ? task.dueDate
+                  : todayISO;
+              const extraDays =
+                !isFuture && overdueRefDate > task.dueDate
+                  ? diffDays(task.dueDate, overdueRefDate)
+                  : 0;
+              const isFinishedOnTime = isCompleted && extraDays === 0;
               const taskColor = getFallbackColor(
                 task.color,
                 task.id,
@@ -113,34 +123,35 @@ export function RegularTaskView({
               const statusLabel = isFinishedOnTime
                 ? 'Done'
                 : isCompleted
-                ? 'Done (late)'
+                ? `Done (+${extraDays}d)`
                 : isFuture
                 ? 'Upcoming'
                 : task.status === 'in_progress'
                 ? 'Active'
                 : 'Planned';
 
-              const barColor = isFuture
-                ? '#94A3B8'
-                : isFinishedOnTime
+              // Completed tasks turn green (even when overdue, the bar till deadline is green + red extra segment);
+              // incomplete tasks keep their own task color (with grey for future tasks) and red extra time if overdue.
+              const barColor = isCompleted
                 ? '#16A34A'
-                : remaining.tone === 'danger'
-                ? '#DC2626'
+                : isFuture
+                ? '#94A3B8'
                 : taskColor;
 
               const remainingToneClass = isFuture
                 ? 'text-slate-500 font-medium'
-                : remaining.tone === 'danger'
+                : extraDays > 0
                 ? 'text-red-600 font-semibold'
+                : isCompleted
+                ? 'text-emerald-700 font-semibold'
                 : remaining.tone === 'warning'
                 ? 'text-amber-700 font-semibold'
-                : isFinishedOnTime
-                ? 'text-emerald-700 font-semibold'
                 : 'text-slate-700 font-medium';
 
-              const stepOptions = PROGRESS_STEPS.includes(task.progress)
+              const effectiveProgress = isCompleted ? 100 : task.progress;
+              const stepOptions = PROGRESS_STEPS.includes(effectiveProgress)
                 ? PROGRESS_STEPS
-                : [...PROGRESS_STEPS, task.progress].sort((a, b) => a - b);
+                : [...PROGRESS_STEPS, effectiveProgress].sort((a, b) => a - b);
 
               return (
                 <motion.tr
@@ -215,17 +226,23 @@ export function RegularTaskView({
                     <div
                       className={`inline-flex items-center gap-1.5 text-xs tabular-nums ${remainingToneClass}`}
                     >
-                      {!isFuture && remaining.tone === 'danger' && (
+                      {extraDays > 0 && (
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                       )}
-                      {!isFuture && remaining.tone === 'warning' && (
+                      {extraDays === 0 && !isFuture && !isCompleted && remaining.tone === 'warning' && (
                         <Clock className="h-3.5 w-3.5 shrink-0" />
                       )}
                       {isFinishedOnTime && (
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                       )}
                       <span>
-                        {isFuture ? passed.text : remaining.text}
+                        {isFuture
+                          ? passed.text
+                          : isCompleted
+                          ? extraDays > 0
+                            ? `${extraDays} ${extraDays === 1 ? 'day' : 'days'} overdue (done)`
+                            : 'Completed'
+                          : remaining.text}
                       </span>
                     </div>
                   </td>
@@ -240,7 +257,7 @@ export function RegularTaskView({
                           className={
                             isFuture
                               ? 'text-slate-500'
-                              : isFinishedOnTime
+                              : isCompleted
                               ? 'text-emerald-700 font-medium'
                               : 'text-slate-600'
                           }
@@ -249,7 +266,7 @@ export function RegularTaskView({
                         </span>
                         <select
                           aria-label={`Progress for ${task.title}`}
-                          value={task.progress}
+                          value={effectiveProgress}
                           onChange={(e) =>
                             onQuickProgress(task, Number(e.target.value))
                           }
@@ -262,14 +279,23 @@ export function RegularTaskView({
                           ))}
                         </select>
                       </div>
-                      <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                      <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
                         <div
                           style={{
-                            width: `${isFuture ? Math.max(task.progress, 8) : task.progress}%`,
+                            width:
+                              extraDays > 0 && effectiveProgress > 0
+                                ? `${Math.max(effectiveProgress - 18, 12)}%`
+                                : `${isFuture ? Math.max(effectiveProgress, 8) : effectiveProgress}%`,
                             backgroundColor: barColor,
                           }}
-                          className="h-full rounded-full transition-[width] duration-300 ease-out"
+                          className="h-full transition-[width,background-color] duration-300 ease-out"
                         />
+                        {extraDays > 0 && (
+                          <div
+                            style={{ width: '18%' }}
+                            className="h-full bg-red-600 transition-[width] duration-300 ease-out"
+                          />
+                        )}
                       </div>
                     </div>
                   </td>

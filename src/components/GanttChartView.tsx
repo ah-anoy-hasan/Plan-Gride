@@ -7,7 +7,6 @@ import {
   diffDays,
   formatMonthYear,
   getPassedInfo,
-  getRemainingInfo,
   getTodayISO,
   parseISODate,
 } from '../utils/dateUtils';
@@ -156,11 +155,11 @@ export function GanttChartView({
           </div>
           <div className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-emerald-600" />
-            <span>Finished on time</span>
+            <span>Completed (100%)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-red-600" />
-            <span>Overdue extra days</span>
+            <span>Exceeded deadline</span>
           </div>
         </div>
 
@@ -214,26 +213,42 @@ export function GanttChartView({
 
           <div>
             {tasks.map((task, idx) => {
-              const passed = getPassedInfo(task.assignedDate, todayISO);
-              const remaining = getRemainingInfo(
-                task.dueDate,
-                todayISO,
-                task.status
-              );
-              const isCompleted = task.status === 'completed';
-              const isFinishedOnTime =
-                isCompleted &&
-                (!task.completedDate || task.completedDate <= task.dueDate);
+              const isCompleted =
+                task.status === 'completed' || task.progress >= 100;
+              const stopDate =
+                isCompleted && task.completedDate
+                  ? task.completedDate
+                  : todayISO;
+              const passed = getPassedInfo(task.assignedDate, stopDate);
+              const isFuture = !isCompleted && passed.isFuture;
+              const overdueRefDate =
+                isCompleted && task.completedDate
+                  ? task.completedDate
+                  : isCompleted
+                  ? task.dueDate
+                  : todayISO;
+              const extraDays =
+                !isFuture && overdueRefDate > task.dueDate
+                  ? diffDays(task.dueDate, overdueRefDate)
+                  : 0;
               const taskColor = getFallbackColor(
                 task.color,
                 task.id,
                 TASK_COLOR_PALETTE
               );
-              const swatchColor = passed.isFuture
-                ? '#94A3B8'
-                : isFinishedOnTime
+              const swatchColor = isCompleted
                 ? '#16A34A'
+                : isFuture
+                ? '#94A3B8'
                 : taskColor;
+
+              const leftDaysLabel = isCompleted
+                ? passed.isFuture
+                  ? 'Done'
+                  : extraDays > 0
+                  ? `${passed.days}d (+${extraDays}d)`
+                  : `${passed.days}d`
+                : passed.shortText;
 
               return (
                 <div
@@ -277,16 +292,16 @@ export function GanttChartView({
                   <div className="shrink-0 text-right">
                     <span
                       className={`font-mono text-xs tabular-nums ${
-                        passed.isFuture
-                          ? 'text-slate-500 font-medium'
-                          : isFinishedOnTime
-                          ? 'text-emerald-700 font-semibold'
-                          : remaining.tone === 'danger'
+                        extraDays > 0
                           ? 'text-red-600 font-semibold'
+                          : isCompleted
+                          ? 'text-emerald-700 font-semibold'
+                          : isFuture
+                          ? 'text-slate-500 font-medium'
                           : 'text-slate-700 font-semibold'
                       }`}
                     >
-                      {passed.shortText}
+                      {leftDaysLabel}
                     </span>
                   </div>
                 </div>
@@ -373,23 +388,21 @@ export function GanttChartView({
                     1,
                     diffDays(task.assignedDate, task.dueDate) + 1
                   );
-                  const passed = getPassedInfo(task.assignedDate, todayISO);
-                  const remaining = getRemainingInfo(
-                    task.dueDate,
-                    todayISO,
-                    task.status
-                  );
+                  const isCompleted =
+                    task.status === 'completed' || task.progress >= 100;
+                  const stopDate =
+                    isCompleted && task.completedDate
+                      ? task.completedDate
+                      : todayISO;
+                  const passed = getPassedInfo(task.assignedDate, stopDate);
+                  const isFuture = !isCompleted && passed.isFuture;
 
-                  const isCompleted = task.status === 'completed';
-                  const isFuture = passed.isFuture;
-                  const isFinishedOnTime =
-                    isCompleted &&
-                    (!task.completedDate || task.completedDate <= task.dueDate);
-
-                  // Extra overdue days beyond dueDate (red segment)
+                  // Extra overdue days beyond dueDate (stops at completedDate when 100% completed)
                   const overdueRefDate =
                     isCompleted && task.completedDate
                       ? task.completedDate
+                      : isCompleted
+                      ? task.dueDate
                       : todayISO;
                   const extraDays =
                     !isFuture && overdueRefDate > task.dueDate
@@ -409,11 +422,14 @@ export function GanttChartView({
                   );
                   const extraWidthPx = extraDays * dayWidth;
 
-                  // Elapsed fill inside planned bar
+                  // Till-deadline bar:
+                  // - Completed (100%): whole line till deadline is green (#16A34A), and stops there
+                  // - Future (not completed): grey
+                  // - Active / Exceeded & not completed: own task color remains
                   const elapsedDaysInPlan = isFuture
                     ? 0
                     : Math.min(plannedSpanDays, passed.days + 1);
-                  const elapsedWidthPx = isFinishedOnTime
+                  const elapsedWidthPx = isCompleted
                     ? plannedWidthPx
                     : Math.min(plannedWidthPx, elapsedDaysInPlan * dayWidth);
 
@@ -422,18 +438,17 @@ export function GanttChartView({
                     .filter(Boolean)
                     .join(', ');
 
-                  // Styling per state
-                  const plannedContainerStyle = isFuture
-                    ? {
-                        width: `${plannedWidthPx}px`,
-                        backgroundColor: '#E2E8F0',
-                        borderColor: '#94A3B8',
-                      }
-                    : isFinishedOnTime
+                  const plannedContainerStyle = isCompleted
                     ? {
                         width: `${plannedWidthPx}px`,
                         backgroundColor: '#DCFCE7',
                         borderColor: '#16A34A',
+                      }
+                    : isFuture
+                    ? {
+                        width: `${plannedWidthPx}px`,
+                        backgroundColor: '#E2E8F0',
+                        borderColor: '#94A3B8',
                       }
                     : {
                         width: `${plannedWidthPx}px`,
@@ -441,16 +456,21 @@ export function GanttChartView({
                         borderColor: `${taskColor}88`,
                       };
 
-                  const elapsedFillColor = isFuture
-                    ? '#94A3B8'
-                    : isFinishedOnTime
+                  const elapsedFillColor = isCompleted
                     ? '#16A34A'
+                    : isFuture
+                    ? '#94A3B8'
                     : taskColor;
 
-                  const statusReadout =
-                    extraDays > 0 && !isCompleted
-                      ? `${passed.text} (+${extraDays}d overdue)`
-                      : passed.text;
+                  const statusReadout = isCompleted
+                    ? extraDays > 0
+                      ? `Completed · +${extraDays}d over`
+                      : passed.isFuture
+                      ? 'Completed'
+                      : `Completed (${passed.days}d)`
+                    : extraDays > 0
+                    ? `${passed.text} (+${extraDays}d overdue)`
+                    : passed.text;
 
                   return (
                     <div
@@ -471,7 +491,7 @@ export function GanttChartView({
                         }}
                         style={{ left: `${leftPx}px` }}
                         className="absolute flex items-center gap-2.5 z-10"
-                        title={`${task.title} · ${task.assignedDate} → ${task.dueDate} (${task.progress}%)`}
+                        title={`${task.title} · ${task.assignedDate} → ${task.dueDate} (${isCompleted ? 100 : task.progress}%)`}
                       >
                         <motion.button
                           type="button"
@@ -481,7 +501,7 @@ export function GanttChartView({
                           transition={{ duration: 0.14 }}
                           className="flex items-center rounded focus-visible:outline-2 focus-visible:outline-blue-700 cursor-pointer"
                         >
-                          {/* Planned Span Bar */}
+                          {/* Planned Span Bar (assignedDate -> dueDate) */}
                           <div
                             style={plannedContainerStyle}
                             className={`relative h-7 border overflow-hidden ${
@@ -494,12 +514,12 @@ export function GanttChartView({
                                   width: `${elapsedWidthPx}px`,
                                   backgroundColor: elapsedFillColor,
                                 }}
-                                className="h-full transition-[width] duration-300 ease-out"
+                                className="h-full transition-[width,background-color] duration-300 ease-out"
                               />
                             )}
                           </div>
 
-                          {/* Red Overdue Extra Days Extension */}
+                          {/* Red Overdue Extra Days Extension (stops at completedDate when 100% done) */}
                           {extraWidthPx > 0 && (
                             <div
                               style={{ width: `${extraWidthPx}px` }}
@@ -522,12 +542,12 @@ export function GanttChartView({
                         >
                           <span
                             className={`font-mono font-semibold tabular-nums ${
-                              isFuture
-                                ? 'text-slate-500'
-                                : isFinishedOnTime
-                                ? 'text-emerald-700'
-                                : remaining.tone === 'danger'
+                              extraDays > 0
                                 ? 'text-red-600'
+                                : isCompleted
+                                ? 'text-emerald-700'
+                                : isFuture
+                                ? 'text-slate-500'
                                 : 'text-slate-800'
                             }`}
                           >
