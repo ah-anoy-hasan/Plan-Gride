@@ -39,11 +39,7 @@ import { TaskModal } from './components/TaskModal';
 import { ProjectModal } from './components/ProjectModal';
 import { InviteModal } from './components/InviteModal';
 import { ProfileModal } from './components/ProfileModal';
-import {
-  EmailNotifyModal,
-  PendingAssignmentEmail,
-} from './components/EmailNotifyModal';
-import { clearGmailAccessToken } from './services/gmailService';
+import { notifyTaskAssignees } from './services/notificationService';
 
 type SortOption = 'deadline_asc' | 'assigned_asc' | 'title_asc';
 
@@ -99,8 +95,6 @@ export default function App() {
 
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [pendingAssignmentEmail, setPendingAssignmentEmail] =
-    useState<PendingAssignmentEmail | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -139,7 +133,6 @@ export default function App() {
       if (user && user.emailVerified) {
         await hydrateVerifiedUser(user);
       } else {
-        clearGmailAccessToken();
         setUserProfile(null);
         setProjects([]);
         setActiveProjectId('');
@@ -454,7 +447,6 @@ export default function App() {
         }}
         onOpenProfile={() => setProfileModalOpen(true)}
         onSignOut={() => {
-          clearGmailAccessToken();
           setActiveProjectId('');
           return signOut(auth);
         }}
@@ -828,31 +820,28 @@ export default function App() {
               }
 
               if (notifyRecipients.length > 0) {
-                setPendingAssignmentEmail({
+                void notifyTaskAssignees({
                   projectName: activeProject.name,
                   taskTitle: data.title,
                   assignedDate: data.assignedDate,
                   dueDate: data.dueDate,
                   assignedByName: userProfile.displayName,
                   recipients: notifyRecipients,
+                }).then((result) => {
+                  if (result.sent && result.sentCount > 0) {
+                    showToast(
+                      `Email notification sent to ${result.sentCount} ${result.sentCount === 1 ? 'assignee' : 'assignees'}`
+                    );
+                  } else if (result.error) {
+                    showToast(result.error);
+                  } else if (!result.configured) {
+                    showToast(
+                      'Task saved · Add SMTP/Resend secrets to send auto-emails'
+                    );
+                  }
                 });
               }
             }}
-          />
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {pendingAssignmentEmail && (
-          <EmailNotifyModal
-            key={`${pendingAssignmentEmail.taskTitle}-${pendingAssignmentEmail.recipients.map((r) => r.uid).join(',')}`}
-            pending={pendingAssignmentEmail}
-            onClose={() => setPendingAssignmentEmail(null)}
-            onSent={(count) =>
-              showToast(
-                `Assignment email sent to ${count} ${count === 1 ? 'member' : 'members'}`
-              )
-            }
           />
         )}
       </AnimatePresence>
