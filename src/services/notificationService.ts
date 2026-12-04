@@ -9,16 +9,15 @@ export interface NotifyResult {
   error?: string;
 }
 
+function cleanEnvValue(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
 function getEmailJsConfig() {
-  const serviceId = (
-    import.meta.env.VITE_EMAILJS_SERVICE_ID as string | undefined
-  )?.trim();
-  const templateId = (
-    import.meta.env.VITE_EMAILJS_TEMPLATE_ID as string | undefined
-  )?.trim();
-  const publicKey = (
-    import.meta.env.VITE_EMAILJS_PUBLIC_KEY as string | undefined
-  )?.trim();
+  const serviceId = cleanEnvValue(import.meta.env.VITE_EMAILJS_SERVICE_ID);
+  const templateId = cleanEnvValue(import.meta.env.VITE_EMAILJS_TEMPLATE_ID);
+  const publicKey = cleanEnvValue(import.meta.env.VITE_EMAILJS_PUBLIC_KEY);
 
   if (serviceId && templateId && publicKey) {
     return { serviceId, templateId, publicKey };
