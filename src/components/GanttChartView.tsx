@@ -8,6 +8,7 @@ import {
   formatMonthYear,
   getPassedInfo,
   getTodayISO,
+  getTodayTimeFraction,
   parseISODate,
 } from '../utils/dateUtils';
 import { getFallbackColor, TASK_COLOR_PALETTE } from '../data/seedData';
@@ -34,9 +35,18 @@ export function GanttChartView({
 }: GanttChartViewProps) {
   const [scale, setScale] = useState<GanttScale>('day');
   const [hoveredTaskId, setHoveredTaskId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => new Date());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNow(new Date());
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const todayISO = getTodayISO();
+  const todayFraction = getTodayTimeFraction(now);
   const dayWidth = scale === 'day' ? 44 : 24;
 
   const { startISO, totalDays, daysArray, monthSpans, todayOffset } = useMemo(() => {
@@ -147,7 +157,7 @@ export function GanttChartView({
         <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
           <div className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-blue-600" />
-            <span>Active (task color)</span>
+            <span>Started (task color)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-slate-400" />
@@ -155,12 +165,13 @@ export function GanttChartView({
           </div>
           <div className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-emerald-600" />
-            <span>Completed (100%)</span>
+            <span>Completed</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-red-600" />
             <span>Exceeded deadline</span>
           </div>
+          <span className="text-slate-400">· Deadlines run till 11:59 PM</span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -213,8 +224,7 @@ export function GanttChartView({
 
           <div>
             {tasks.map((task, idx) => {
-              const isCompleted =
-                task.status === 'completed' || task.progress >= 100;
+              const isCompleted = task.status === 'completed';
               const stopDate =
                 isCompleted && task.completedDate
                   ? task.completedDate
@@ -377,7 +387,7 @@ export function GanttChartView({
 
               {/* Today Vertical Marker */}
               <div
-                style={{ left: `${todayOffset * dayWidth + dayWidth / 2}px` }}
+                style={{ left: `${todayOffset * dayWidth + todayFraction * dayWidth}px` }}
                 className="pointer-events-none absolute top-0 bottom-0 z-10 w-[1.5px] bg-blue-700/75"
               />
 
@@ -388,8 +398,7 @@ export function GanttChartView({
                     1,
                     diffDays(task.assignedDate, task.dueDate) + 1
                   );
-                  const isCompleted =
-                    task.status === 'completed' || task.progress >= 100;
+                  const isCompleted = task.status === 'completed';
                   const stopDate =
                     isCompleted && task.completedDate
                       ? task.completedDate
@@ -462,6 +471,13 @@ export function GanttChartView({
                     ? '#94A3B8'
                     : taskColor;
 
+                  const simpleStatusLabel =
+                    task.status === 'completed'
+                      ? 'Completed'
+                      : task.status === 'in_progress'
+                      ? 'Started'
+                      : 'Not Started';
+
                   const statusReadout = isCompleted
                     ? extraDays > 0
                       ? `Completed · +${extraDays}d over`
@@ -469,8 +485,8 @@ export function GanttChartView({
                       ? 'Completed'
                       : `Completed (${passed.days}d)`
                     : extraDays > 0
-                    ? `${passed.text} (+${extraDays}d overdue)`
-                    : passed.text;
+                    ? `${simpleStatusLabel} · ${passed.text} (+${extraDays}d overdue)`
+                    : `${simpleStatusLabel} · ${passed.text}`;
 
                   return (
                     <div
@@ -491,7 +507,7 @@ export function GanttChartView({
                         }}
                         style={{ left: `${leftPx}px` }}
                         className="absolute flex items-center gap-2.5 z-10"
-                        title={`${task.title} · ${task.assignedDate} → ${task.dueDate} (${isCompleted ? 100 : task.progress}%)`}
+                        title={`${task.title} · ${task.assignedDate} → ${task.dueDate} 11:59 PM (${simpleStatusLabel})`}
                       >
                         <motion.button
                           type="button"

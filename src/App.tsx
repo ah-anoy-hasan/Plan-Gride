@@ -1,7 +1,7 @@
 import { Share2, Menu, Plus, Search, X, LayoutList, GanttChart } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
@@ -15,14 +15,18 @@ import {
 } from './types/project';
 import {
   acceptProjectInvite,
+  claimTaskAlert,
   createProjectWithOwner,
   createStarterProjectIfEmpty,
   createTaskInProject,
   deleteProjectById,
   deleteTaskInProject,
   fetchProjectInvite,
+  fetchProjectTasksAndMembers,
   mapSnapshotMember,
-  quickUpdateTaskProgress,
+  mapSnapshotTask,
+  quickUpdateTaskStatus,
+  releaseTaskAlert,
   removeProjectMember,
   toggleTaskCompleteInProject,
   updateDisplayNameAcrossProjects,
@@ -39,7 +43,12 @@ import { TaskModal } from './components/TaskModal';
 import { ProjectModal } from './components/ProjectModal';
 import { InviteModal } from './components/InviteModal';
 import { ProfileModal } from './components/ProfileModal';
-import { notifyTaskAssignees } from './services/notificationService';
+import {
+  notifyTaskAssignees,
+  sendTaskNotificationEmail,
+} from './services/notificationService';
+import { getDeadlineAlertForTask } from './utils/taskAlertUtils';
+import { getTodayISO } from './utils/dateUtils';
 
 type SortOption = 'deadline_asc' | 'assigned_asc' | 'title_asc';
 
@@ -95,6 +104,16 @@ export default function App() {
 
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [todayTick, setTodayTick] = useState(getTodayISO);
+  const inFlightAlertsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const next = getTodayISO();
+      setTodayTick((prev) => (prev === next ? prev : next));
+    }, 5 * 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -234,31 +253,13 @@ export default function App() {
       collection(db, tasksPath),
       (snap) => {
         setTasks(
-          snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              projectId: String(data.projectId || activeProject.id),
-              title: String(data.title || ''),
-              color: data.color ? String(data.color) : undefined,
-              assigneeUids: Array.isArray(data.assigneeUids)
-                ? data.assigneeUids.map(String)
-                : [],
-              assignedDate: String(data.assignedDate || ''),
-              dueDate: String(data.dueDate || ''),
-              completedDate: data.completedDate
-                ? String(data.completedDate)
-                : undefined,
-              status:
-                data.status === 'completed' || data.status === 'in_progress'
-                  ? data.status
-                  : 'not_started',
-              progress: Number(data.progress ?? 0),
-              notes: data.notes ? String(data.notes) : undefined,
-              createdByUid: String(data.createdByUid || ''),
-              updatedByUid: String(data.updatedByUid || ''),
-            };
-          })
+          snap.docs.map((d) =>
+            mapSnapshotTask(
+              d.id,
+              d.data() as Record<string, unknown>,
+              activeProject.id
+            )
+          )
         );
       },
       (error) => handleFirestoreError(error, OperationType.LIST, tasksPath)
@@ -269,6 +270,141 @@ export default function App() {
       unsubTasks();
     };
   }, [userProfile?.uid, activeProject?.id]);
+
+  // Automated deadline alerts: 1/3 left, overdue tomorrow (due tonight 11:59 PM), and overdue
+  const evaluateProjectAlerts = async (
+    project: Project,
+    projectTasks: ProjectTask[],
+    projectMembers: TeamMember[],
+    uid: string,
+    actorName: string
+  ) => {
+    for (const task of projectTasks) {
+      const pending = getDeadlineAlertForTask(
+        task,
+        project,
+        projectMembers,
+        todayTick
+      );
+      if (!pending) continue;
+
+      const lockKey = `${project.id}:${task.id}:${pending.alertKey}`;
+      if (inFlightAlertsRef.current.has(lockKey)) continue;
+      inFlightAlertsRef.current.add(lockKey);
+
+      try {
+        const claimed = await claimTaskAlert(
+          project.id,
+          task.id,
+          uid,
+          pending.alertKey
+        );
+        if (!claimed) continue;
+
+        const result = await sendTaskNotificationEmail({
+          eventType: pending.eventType,
+          projectName: project.name,
+          taskTitle: task.title,
+          assignedDate: task.assignedDate,
+          dueDate: task.dueDate,
+          assignedByName: actorName,
+          emailSubject: pending.emailSubject,
+          notificationTitle: pending.notificationTitle,
+          notificationMessage: pending.notificationMessage,
+          recipients: pending.recipients,
+        });
+
+        if (result.sent && result.sentCount > 0) {
+          showToast(
+            `Sent "${pending.notificationTitle}" email for "${task.title}"`
+          );
+        } else {
+          await releaseTaskAlert(project.id, task.id, uid, pending.alertKey);
+          inFlightAlertsRef.current.delete(lockKey);
+        }
+      } catch {
+        inFlightAlertsRef.current.delete(lockKey);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!userProfile || !activeProject || members.length === 0) return;
+    void evaluateProjectAlerts(
+      activeProject,
+      tasks,
+      members,
+      userProfile.uid,
+      userProfile.displayName
+    );
+  }, [userProfile?.uid, activeProject?.id, tasks, members, todayTick]);
+
+  useEffect(() => {
+    if (!userProfile || projects.length === 0) return;
+    let cancelled = false;
+
+    const checkOtherProjects = async () => {
+      for (const project of projects) {
+        if (cancelled) return;
+        if (project.id === activeProject?.id) continue;
+        try {
+          const { tasks: pTasks, members: pMembers } =
+            await fetchProjectTasksAndMembers(project.id);
+          if (cancelled) return;
+          await evaluateProjectAlerts(
+            project,
+            pTasks,
+            pMembers,
+            userProfile.uid,
+            userProfile.displayName
+          );
+        } catch {
+          // Ignore background fetch errors if a project is deleted mid-flight
+        }
+      }
+    };
+
+    void checkOtherProjects();
+    return () => {
+      cancelled = true;
+    };
+  }, [userProfile?.uid, projects, todayTick]);
+
+  const sendCompletionNotification = (params: {
+    projectName: string;
+    taskTitle: string;
+    assignedDate: string;
+    dueDate: string;
+    completedDate: string;
+    completedByName: string;
+  }) => {
+    const teamRecipients = members.filter((m) => Boolean(m.email));
+    if (teamRecipients.length === 0) return;
+
+    void sendTaskNotificationEmail({
+      eventType: 'completed',
+      projectName: params.projectName,
+      taskTitle: params.taskTitle,
+      assignedDate: params.assignedDate,
+      dueDate: params.dueDate,
+      completedDate: params.completedDate,
+      assignedByName: params.completedByName,
+      emailSubject: `Completed: "${params.taskTitle}" — PlanGrid`,
+      notificationTitle: 'Task Completed',
+      notificationMessage: `"${params.taskTitle}" in project "${params.projectName}" was marked as completed by ${params.completedByName}.`,
+      recipients: teamRecipients,
+    }).then((result) => {
+      if (result.sent && result.sentCount > 0) {
+        showToast(
+          `Completion email sent to ${result.sentCount} team ${
+            result.sentCount === 1 ? 'member' : 'members'
+          }`
+        );
+      } else if (result.error) {
+        showToast(result.error);
+      }
+    });
+  };
 
   const handleAcceptPendingInvite = async () => {
     if (!pendingInvite || !userProfile) return;
@@ -702,7 +838,7 @@ export default function App() {
                     >
                       <option value="all">All Statuses</option>
                       <option value="not_started">Not Started</option>
-                      <option value="in_progress">In Progress</option>
+                      <option value="in_progress">Started</option>
                       <option value="completed">Completed</option>
                     </select>
 
@@ -732,21 +868,45 @@ export default function App() {
                     <RegularTaskView
                       tasks={filteredTasks}
                       members={members}
-                      onToggleComplete={(task) =>
-                        toggleTaskCompleteInProject(
+                      onToggleComplete={async (task) => {
+                        const becomingCompleted = task.status !== 'completed';
+                        await toggleTaskCompleteInProject(
                           activeProject.id,
                           task,
                           userProfile.uid
-                        )
-                      }
-                      onQuickProgress={(task, progress) =>
-                        quickUpdateTaskProgress(
+                        );
+                        if (becomingCompleted) {
+                          sendCompletionNotification({
+                            projectName: activeProject.name,
+                            taskTitle: task.title,
+                            assignedDate: task.assignedDate,
+                            dueDate: task.dueDate,
+                            completedDate: getTodayISO(),
+                            completedByName: userProfile.displayName,
+                          });
+                        }
+                      }}
+                      onQuickStatus={async (task, nextStatus) => {
+                        const becomingCompleted =
+                          task.status !== 'completed' &&
+                          nextStatus === 'completed';
+                        await quickUpdateTaskStatus(
                           activeProject.id,
                           task.id,
                           userProfile.uid,
-                          progress
-                        )
-                      }
+                          nextStatus
+                        );
+                        if (becomingCompleted) {
+                          sendCompletionNotification({
+                            projectName: activeProject.name,
+                            taskTitle: task.title,
+                            assignedDate: task.assignedDate,
+                            dueDate: task.dueDate,
+                            completedDate: getTodayISO(),
+                            completedByName: userProfile.displayName,
+                          });
+                        }
+                      }}
                       onEditTask={(task) =>
                         setTaskModalState({ open: true, task })
                       }
@@ -791,15 +951,19 @@ export default function App() {
             onClose={() => setTaskModalState({ open: false, task: null })}
             onOpenInvite={() => setInviteModalOpen(true)}
             onSave={async (data, existingId) => {
-              const previousAssignees = existingId
-                ? tasks.find((t) => t.id === existingId)?.assigneeUids ?? []
-                : [];
+              const previousTask = existingId
+                ? tasks.find((t) => t.id === existingId)
+                : undefined;
+              const previousAssignees = previousTask?.assigneeUids ?? [];
               const newlyAssignedUids = data.assigneeUids.filter(
                 (uid) => !previousAssignees.includes(uid)
               );
               const notifyRecipients = members.filter(
                 (m) => newlyAssignedUids.includes(m.uid) && Boolean(m.email)
               );
+              const becomingCompleted =
+                previousTask?.status !== 'completed' &&
+                data.status === 'completed';
 
               if (existingId) {
                 await updateTaskInProject(
@@ -819,8 +983,20 @@ export default function App() {
                 showToast('Task created');
               }
 
-              if (notifyRecipients.length > 0) {
+              if (becomingCompleted) {
+                sendCompletionNotification({
+                  projectName: activeProject.name,
+                  taskTitle: data.title,
+                  assignedDate: data.assignedDate,
+                  dueDate: data.dueDate,
+                  completedDate: data.completedDate || getTodayISO(),
+                  completedByName: userProfile.displayName,
+                });
+              }
+
+              if (!becomingCompleted && notifyRecipients.length > 0) {
                 void notifyTaskAssignees({
+                  eventType: 'assigned',
                   projectName: activeProject.name,
                   taskTitle: data.title,
                   assignedDate: data.assignedDate,

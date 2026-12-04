@@ -69,7 +69,6 @@ export function TaskModal({
   const [status, setStatus] = useState<TaskStatus>(
     task?.status ?? 'not_started'
   );
-  const [progress, setProgress] = useState<number>(task?.progress ?? 0);
   const [notes, setNotes] = useState(task?.notes ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -83,16 +82,9 @@ export function TaskModal({
   const handleStatusChange = (nextStatus: TaskStatus) => {
     setStatus(nextStatus);
     if (nextStatus === 'completed') {
-      setProgress(100);
       setCompletedDate((prev) => prev || todayISO);
-    } else if (nextStatus === 'not_started') {
-      setProgress(0);
-      setCompletedDate('');
     } else {
       setCompletedDate('');
-      if (progress === 0 || progress === 100) {
-        setProgress(50);
-      }
     }
   };
 
@@ -101,10 +93,8 @@ export function TaskModal({
     setError('');
     if (nextDate) {
       setStatus('completed');
-      setProgress(100);
     } else if (status === 'completed') {
       setStatus('in_progress');
-      setProgress(50);
     }
   };
 
@@ -123,6 +113,9 @@ export function TaskModal({
       return;
     }
 
+    const mappedProgress =
+      status === 'completed' ? 100 : status === 'in_progress' ? 50 : 0;
+
     setSaving(true);
     try {
       await onSave(
@@ -133,7 +126,7 @@ export function TaskModal({
           assignedDate,
           dueDate,
           status,
-          progress,
+          progress: mappedProgress,
           notes: notes.trim() || undefined,
           completedDate:
             status === 'completed' ? completedDate || todayISO : undefined,
@@ -148,7 +141,7 @@ export function TaskModal({
     }
   };
 
-  const isCompleted = status === 'completed' || progress >= 100;
+  const isCompleted = status === 'completed';
   const effectiveCompletionDate = isCompleted
     ? completedDate || todayISO
     : '';
@@ -326,9 +319,12 @@ export function TaskModal({
             <div>
               <label
                 htmlFor="due-date"
-                className="block text-xs font-semibold text-slate-700 mb-1.5"
+                className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5"
               >
-                Deadline
+                <span>Deadline</span>
+                <span className="font-mono text-[10px] font-normal text-slate-400">
+                  till 11:59 PM
+                </span>
               </label>
               <input
                 id="due-date"
@@ -390,60 +386,38 @@ export function TaskModal({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="task-status"
-                className="block text-xs font-semibold text-slate-700 mb-1.5"
-              >
-                Status
-              </label>
-              <select
-                id="task-status"
-                value={status}
-                onChange={(e) => handleStatusChange(e.target.value as TaskStatus)}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="not_started">Not Started</option>
-                <option value="in_progress">In Progress</option>
-                <option value="completed">Completed</option>
-              </select>
-            </div>
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label
-                  htmlFor="task-progress"
-                  className="text-xs font-semibold text-slate-700"
-                >
-                  Progress
-                </label>
-                <span className="font-mono text-xs text-slate-600 tabular-nums">
-                  {progress}%
-                </span>
-              </div>
-              <input
-                id="task-progress"
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                value={progress}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setProgress(val);
-                  if (val === 100) {
-                    setStatus('completed');
-                    setCompletedDate((prev) => prev || todayISO);
-                  } else if (val === 0) {
-                    setStatus('not_started');
-                    setCompletedDate('');
-                  } else {
-                    setStatus('in_progress');
-                    setCompletedDate('');
-                  }
-                }}
-                className="w-full accent-blue-700 mt-1.5"
-              />
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Status
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { value: 'not_started', label: 'Not Started' },
+                  { value: 'in_progress', label: 'Started' },
+                  { value: 'completed', label: 'Completed' },
+                ] as const
+              ).map((option) => {
+                const active = status === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => handleStatusChange(option.value)}
+                    className={`rounded-md border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? option.value === 'completed'
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : option.value === 'in_progress'
+                          ? 'border-blue-700 bg-blue-700 text-white'
+                          : 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

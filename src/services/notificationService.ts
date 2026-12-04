@@ -1,5 +1,5 @@
 import { auth } from '../firebase';
-import { TeamMember } from '../types/project';
+import { TaskNotificationEvent, TeamMember } from '../types/project';
 import { formatFullDate } from '../utils/dateUtils';
 
 export interface NotifyResult {
@@ -7,6 +7,20 @@ export interface NotifyResult {
   configured: boolean;
   sentCount: number;
   error?: string;
+}
+
+export interface TaskNotificationPayload {
+  eventType?: TaskNotificationEvent;
+  projectName: string;
+  taskTitle: string;
+  assignedDate: string;
+  dueDate: string;
+  completedDate?: string;
+  assignedByName: string;
+  emailSubject?: string;
+  notificationTitle?: string;
+  notificationMessage?: string;
+  recipients: TeamMember[];
 }
 
 function cleanEnvValue(value: unknown): string {
@@ -35,23 +49,96 @@ function getNotificationApiUrl(): string {
   return '/api/notify-assignment';
 }
 
+function buildDefaultCopy(params: TaskNotificationPayload) {
+  const eventType = params.eventType || 'assigned';
+  const dueLabel = params.dueDate
+    ? `${formatFullDate(params.dueDate)}, 11:59 PM`
+    : 'Not set';
+
+  if (eventType === 'completed') {
+    return {
+      emailSubject:
+        params.emailSubject || `Completed: "${params.taskTitle}" — PlanGrid`,
+      notificationTitle: params.notificationTitle || 'Task Completed',
+      notificationMessage:
+        params.notificationMessage ||
+        `The task "${params.taskTitle}" in project "${params.projectName}" was marked as completed by ${params.assignedByName}.`,
+    };
+  }
+
+  if (eventType === 'one_third') {
+    return {
+      emailSubject:
+        params.emailSubject ||
+        `Deadline Reminder: "${params.taskTitle}" — PlanGrid`,
+      notificationTitle:
+        params.notificationTitle || 'Deadline Reminder (1/3 Time Left)',
+      notificationMessage:
+        params.notificationMessage ||
+        `The task "${params.taskTitle}" in project "${params.projectName}" has 1/3 of its timeline remaining before the deadline (${dueLabel}).`,
+    };
+  }
+
+  if (eventType === 'overdue_tomorrow') {
+    return {
+      emailSubject:
+        params.emailSubject ||
+        `Overdue Tomorrow: "${params.taskTitle}" — PlanGrid`,
+      notificationTitle:
+        params.notificationTitle || 'Will Be Overdue Tomorrow',
+      notificationMessage:
+        params.notificationMessage ||
+        `The task "${params.taskTitle}" in project "${params.projectName}" is due tonight at 11:59 PM (${dueLabel}) and will be overdue tomorrow.`,
+    };
+  }
+
+  if (eventType === 'overdue') {
+    return {
+      emailSubject:
+        params.emailSubject || `Overdue: "${params.taskTitle}" — PlanGrid`,
+      notificationTitle: params.notificationTitle || 'Task Overdue',
+      notificationMessage:
+        params.notificationMessage ||
+        `The task "${params.taskTitle}" in project "${params.projectName}" is now past its deadline (${dueLabel}).`,
+    };
+  }
+
+  return {
+    emailSubject:
+      params.emailSubject || `Assigned to "${params.taskTitle}" — PlanGrid`,
+    notificationTitle: params.notificationTitle || 'New Task Assignment',
+    notificationMessage:
+      params.notificationMessage ||
+      `You have been assigned to "${params.taskTitle}" in project "${params.projectName}" by ${params.assignedByName}.`,
+  };
+}
+
+function deduplicateRecipients(recipients: TeamMember[]): TeamMember[] {
+  const seen = new Set<string>();
+  const unique: TeamMember[] = [];
+  for (const r of recipients) {
+    const emailKey = (r.email || '').trim().toLowerCase();
+    if (!emailKey || seen.has(emailKey)) continue;
+    seen.add(emailKey);
+    unique.push(r);
+  }
+  return unique;
+}
+
 async function sendViaEmailJs(
   config: { serviceId: string; templateId: string; publicKey: string },
-  params: {
-    projectName: string;
-    taskTitle: string;
-    assignedDate: string;
-    dueDate: string;
-    assignedByName: string;
+  params: TaskNotificationPayload & {
     workspaceUrl: string;
-    recipients: TeamMember[];
+    emailSubject: string;
+    notificationTitle: string;
+    notificationMessage: string;
   }
 ): Promise<NotifyResult> {
   const startLabel = params.assignedDate
     ? `${formatFullDate(params.assignedDate)} (${params.assignedDate})`
     : 'Not set';
   const dueLabel = params.dueDate
-    ? `${formatFullDate(params.dueDate)} (${params.dueDate})`
+    ? `${formatFullDate(params.dueDate)}, 11:59 PM (${params.dueDate})`
     : 'Not set';
 
   let sentCount = 0;
@@ -76,6 +163,10 @@ async function sendViaEmailJs(
             deadline: dueLabel,
             assigned_by: params.assignedByName,
             app_url: params.workspaceUrl,
+            event_type: params.eventType || 'assigned',
+            email_subject: params.emailSubject,
+            notification_title: params.notificationTitle,
+            notification_message: params.notificationMessage,
           },
         }),
       });
@@ -99,22 +190,25 @@ async function sendViaEmailJs(
   };
 }
 
-export async function notifyTaskAssignees(params: {
-  projectName: string;
-  taskTitle: string;
-  assignedDate: string;
-  dueDate: string;
-  assignedByName: string;
-  recipients: TeamMember[];
-}): Promise<NotifyResult> {
-  if (params.recipients.length === 0 || !auth.currentUser) {
+export async function sendTaskNotificationEmail(
+  params: TaskNotificationPayload
+): Promise<NotifyResult> {
+  const recipients = deduplicateRecipients(params.recipients);
+  if (recipients.length === 0 || !auth.currentUser) {
     return { sent: false, configured: true, sentCount: 0 };
   }
 
   const workspaceUrl = window.location.origin + window.location.pathname;
+  const copy = buildDefaultCopy(params);
   const emailJsConfig = getEmailJsConfig();
+
   if (emailJsConfig) {
-    return sendViaEmailJs(emailJsConfig, { ...params, workspaceUrl });
+    return sendViaEmailJs(emailJsConfig, {
+      ...params,
+      recipients,
+      workspaceUrl,
+      ...copy,
+    });
   }
 
   try {
@@ -126,13 +220,18 @@ export async function notifyTaskAssignees(params: {
         Authorization: `Bearer ${idToken}`,
       },
       body: JSON.stringify({
+        eventType: params.eventType || 'assigned',
         projectName: params.projectName,
         taskTitle: params.taskTitle,
         assignedDate: params.assignedDate,
         dueDate: params.dueDate,
+        completedDate: params.completedDate,
         assignedByName: params.assignedByName,
         workspaceUrl,
-        recipients: params.recipients.map((m) => ({
+        emailSubject: copy.emailSubject,
+        notificationTitle: copy.notificationTitle,
+        notificationMessage: copy.notificationMessage,
+        recipients: recipients.map((m) => ({
           name: m.name,
           email: m.email,
         })),
@@ -163,7 +262,11 @@ export async function notifyTaskAssignees(params: {
       configured: false,
       sentCount: 0,
       error:
-        err instanceof Error ? err.message : 'Could not send email notification.',
+        err instanceof Error
+          ? err.message
+          : 'Could not send email notification.',
     };
   }
 }
+
+export const notifyTaskAssignees = sendTaskNotificationEmail;

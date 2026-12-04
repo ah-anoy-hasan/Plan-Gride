@@ -2,6 +2,13 @@ export type ProjectMode = 'solo' | 'group';
 
 export type TaskStatus = 'not_started' | 'in_progress' | 'completed';
 
+export type TaskNotificationEvent =
+  | 'assigned'
+  | 'completed'
+  | 'one_third'
+  | 'overdue_tomorrow'
+  | 'overdue';
+
 export type ViewMode = 'gantt' | 'regular';
 
 export interface UserProfile {
@@ -31,6 +38,7 @@ export interface ProjectTask {
   status: TaskStatus;
   progress: number; // 0 - 100
   notes?: string;
+  alertsSent?: string[];
   createdByUid: string;
   updatedByUid: string;
 }

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   CheckSquare,
@@ -9,7 +10,7 @@ import {
   AlertTriangle,
   CheckCircle2,
 } from 'lucide-react';
-import { ProjectTask, TeamMember } from '../types/project';
+import { ProjectTask, TaskStatus, TeamMember } from '../types/project';
 import {
   diffDays,
   formatShortDate,
@@ -24,7 +25,7 @@ interface RegularTaskViewProps {
   tasks: ProjectTask[];
   members: TeamMember[];
   onToggleComplete: (task: ProjectTask) => void;
-  onQuickProgress: (task: ProjectTask, progress: number) => void;
+  onQuickStatus: (task: ProjectTask, status: TaskStatus) => void;
   onEditTask: (task: ProjectTask) => void;
   onDeleteTask: (taskId: string) => void;
   onCreateTask: () => void;
@@ -32,20 +33,31 @@ interface RegularTaskViewProps {
   onClearFilters: () => void;
 }
 
-const PROGRESS_STEPS = [0, 25, 50, 75, 100];
+const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
+  { value: 'not_started', label: 'Not Started' },
+  { value: 'in_progress', label: 'Started' },
+  { value: 'completed', label: 'Completed' },
+];
 
 export function RegularTaskView({
   tasks,
   members,
   onToggleComplete,
-  onQuickProgress,
+  onQuickStatus,
   onEditTask,
   onDeleteTask,
   onCreateTask,
   hasFilters,
   onClearFilters,
 }: RegularTaskViewProps) {
-  const todayISO = getTodayISO();
+  const [todayISO, setTodayISO] = useState(getTodayISO);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setTodayISO(getTodayISO());
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   if (tasks.length === 0) {
     return (
@@ -87,15 +99,14 @@ export function RegularTaskView({
               <th className="min-w-[260px] py-3 px-3">Task</th>
               <th className="min-w-[200px] py-3 px-3">Assigned To</th>
               <th className="w-36 py-3 px-3 whitespace-nowrap">Dates</th>
-              <th className="w-40 py-3 px-3 whitespace-nowrap">Deadline</th>
-              <th className="w-44 py-3 px-3 whitespace-nowrap">Progress</th>
+              <th className="w-44 py-3 px-3 whitespace-nowrap">Deadline</th>
+              <th className="w-60 py-3 px-3 whitespace-nowrap">Status</th>
               <th className="w-20 py-3 pl-2 pr-4 text-right" />
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 text-sm">
             {tasks.map((task, idx) => {
-              const isCompleted =
-                task.status === 'completed' || task.progress >= 100;
+              const isCompleted = task.status === 'completed';
               const passed = getPassedInfo(task.assignedDate, todayISO);
               const isFuture = !isCompleted && passed.isFuture;
               const remaining = getRemainingInfo(
@@ -120,18 +131,6 @@ export function RegularTaskView({
                 TASK_COLOR_PALETTE
               );
 
-              const statusLabel = isFinishedOnTime
-                ? 'Done'
-                : isCompleted
-                ? `Done (+${extraDays}d)`
-                : isFuture
-                ? 'Upcoming'
-                : task.status === 'in_progress'
-                ? 'Active'
-                : 'Planned';
-
-              // Completed tasks turn green (even when overdue, the bar till deadline is green + red extra segment);
-              // incomplete tasks keep their own task color (with grey for future tasks) and red extra time if overdue.
               const barColor = isCompleted
                 ? '#16A34A'
                 : isFuture
@@ -147,11 +146,6 @@ export function RegularTaskView({
                 : remaining.tone === 'warning'
                 ? 'text-amber-700 font-semibold'
                 : 'text-slate-700 font-medium';
-
-              const effectiveProgress = isCompleted ? 100 : task.progress;
-              const stepOptions = PROGRESS_STEPS.includes(effectiveProgress)
-                ? PROGRESS_STEPS
-                : [...PROGRESS_STEPS, effectiveProgress].sort((a, b) => a - b);
 
               return (
                 <motion.tr
@@ -217,9 +211,17 @@ export function RegularTaskView({
                     />
                   </td>
 
-                  <td className="py-3.5 px-3 font-mono text-xs text-slate-500 whitespace-nowrap tabular-nums align-middle">
-                    {formatShortDate(task.assignedDate)} →{' '}
-                    {formatShortDate(task.dueDate)}
+                  <td
+                    className="py-3.5 px-3 font-mono text-xs text-slate-500 whitespace-nowrap tabular-nums align-middle"
+                    title={`Starts ${task.assignedDate} · Ends ${task.dueDate} at 11:59 PM`}
+                  >
+                    <div>
+                      {formatShortDate(task.assignedDate)} →{' '}
+                      {formatShortDate(task.dueDate)}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      till 11:59 PM
+                    </div>
                   </td>
 
                   <td className="py-3.5 px-3 whitespace-nowrap align-middle">
@@ -251,52 +253,33 @@ export function RegularTaskView({
                     className="py-3.5 px-3 whitespace-nowrap align-middle"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className="flex flex-col gap-1.5 w-36">
-                      <div className="flex items-center justify-between text-xs">
-                        <span
-                          className={
-                            isFuture
-                              ? 'text-slate-500'
-                              : isCompleted
-                              ? 'text-emerald-700 font-medium'
-                              : 'text-slate-600'
-                          }
-                        >
-                          {statusLabel}
-                        </span>
-                        <select
-                          aria-label={`Progress for ${task.title}`}
-                          value={effectiveProgress}
-                          onChange={(e) =>
-                            onQuickProgress(task, Number(e.target.value))
-                          }
-                          className="font-mono text-xs tabular-nums text-slate-700 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 hover:border-slate-300 focus:border-blue-600 focus:outline-none cursor-pointer"
-                        >
-                          {stepOptions.map((val) => (
-                            <option key={val} value={val}>
-                              {val}%
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
-                        <div
-                          style={{
-                            width:
-                              extraDays > 0 && effectiveProgress > 0
-                                ? `${Math.max(effectiveProgress - 18, 12)}%`
-                                : `${isFuture ? Math.max(effectiveProgress, 8) : effectiveProgress}%`,
-                            backgroundColor: barColor,
-                          }}
-                          className="h-full transition-[width,background-color] duration-300 ease-out"
-                        />
-                        {extraDays > 0 && (
-                          <div
-                            style={{ width: '18%' }}
-                            className="h-full bg-red-600 transition-[width] duration-300 ease-out"
-                          />
-                        )}
-                      </div>
+                    <div className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100/80 p-0.5">
+                      {STATUS_OPTIONS.map((opt) => {
+                        const active = task.status === opt.value;
+                        const activeStyle =
+                          active && opt.value === 'in_progress'
+                            ? { backgroundColor: taskColor }
+                            : undefined;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => onQuickStatus(task, opt.value)}
+                            style={activeStyle}
+                            className={`rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                              active
+                                ? opt.value === 'completed'
+                                  ? 'bg-emerald-600 text-white shadow-xs'
+                                  : opt.value === 'in_progress'
+                                  ? 'text-white shadow-xs'
+                                  : 'bg-slate-800 text-white shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </td>
 

@@ -7,6 +7,16 @@ export function parseISODate(iso: string): Date {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 
+export function getDeadlineEnd(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 23, 59, 59, 999);
+}
+
+export function getTodayTimeFraction(now: Date = new Date()): number {
+  const mins = now.getHours() * 60 + now.getMinutes();
+  return Math.min(0.98, Math.max(0.02, mins / 1440));
+}
+
 export function formatDateToISO(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -92,8 +102,8 @@ export function getRemainingInfo(
   if (days === 0) {
     return {
       days: 0,
-      text: 'Due today',
-      compactText: 'Today',
+      text: 'Due today · 11:59 PM',
+      compactText: 'Today 11:59 PM',
       tone: 'warning',
     };
   }

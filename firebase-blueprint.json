@@ -63,6 +63,7 @@
         "status": { "type": "string", "enum": ["not_started", "in_progress", "completed"] },
         "progress": { "type": "number" },
         "notes": { "type": "string", "maxLength": 1000 },
+        "alertsSent": { "type": "array", "maxLength": 30 },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },

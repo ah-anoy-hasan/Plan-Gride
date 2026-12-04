@@ -8,6 +8,7 @@ import {
   getDoc,
   getDocs,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -333,6 +334,12 @@ export async function removeProjectMember(
   }
 }
 
+function statusToProgress(status: TaskStatus): number {
+  if (status === 'completed') return 100;
+  if (status === 'in_progress') return 50;
+  return 0;
+}
+
 export async function createTaskInProject(
   projectId: string,
   uid: string,
@@ -343,7 +350,7 @@ export async function createTaskInProject(
     assignedDate: string;
     dueDate: string;
     status: TaskStatus;
-    progress: number;
+    progress?: number;
     notes?: string;
     completedDate?: string;
   },
@@ -356,15 +363,12 @@ export async function createTaskInProject(
     data.color ||
     pickUniqueColor(existingTaskColors, TASK_COLOR_PALETTE, taskId);
   const normalizedStatus: TaskStatus =
-    data.status === 'completed' || data.progress >= 100 || Boolean(data.completedDate)
+    data.status === 'completed' || Boolean(data.completedDate)
       ? 'completed'
-      : data.progress <= 0 && data.status === 'not_started'
-      ? 'not_started'
-      : data.status;
-  const normalizedProgress =
-    normalizedStatus === 'completed'
-      ? 100
-      : Math.max(0, Math.min(100, Math.round(data.progress)));
+      : data.status === 'in_progress'
+      ? 'in_progress'
+      : 'not_started';
+  const normalizedProgress = statusToProgress(normalizedStatus);
   const completedDate =
     normalizedStatus === 'completed'
       ? data.completedDate || getTodayISO()
@@ -405,7 +409,7 @@ export async function updateTaskInProject(
     assignedDate: string;
     dueDate: string;
     status: TaskStatus;
-    progress: number;
+    progress?: number;
     notes?: string;
     completedDate?: string;
   }
@@ -413,13 +417,12 @@ export async function updateTaskInProject(
   const path = `projects/${projectId}/tasks/${taskId}`;
   const cleanNotes = clampString(data.notes || '', 1000);
   const normalizedStatus: TaskStatus =
-    data.status === 'completed' || data.progress >= 100
+    data.status === 'completed'
       ? 'completed'
-      : data.status;
-  const normalizedProgress =
-    normalizedStatus === 'completed'
-      ? 100
-      : Math.max(0, Math.min(100, Math.round(data.progress)));
+      : data.status === 'in_progress'
+      ? 'in_progress'
+      : 'not_started';
+  const normalizedProgress = statusToProgress(normalizedStatus);
   const completedDate =
     normalizedStatus === 'completed'
       ? data.completedDate || getTodayISO()
@@ -444,20 +447,18 @@ export async function updateTaskInProject(
   }
 }
 
-export async function quickUpdateTaskProgress(
+export async function quickUpdateTaskStatus(
   projectId: string,
   taskId: string,
   uid: string,
-  progress: number
+  status: TaskStatus
 ): Promise<void> {
   const path = `projects/${projectId}/tasks/${taskId}`;
-  const clamped = Math.max(0, Math.min(100, Math.round(progress)));
-  const status: TaskStatus =
-    clamped === 100 ? 'completed' : clamped === 0 ? 'not_started' : 'in_progress';
+  const progress = statusToProgress(status);
   const completedDate = status === 'completed' ? getTodayISO() : '';
   try {
     await updateDoc(doc(db, 'projects', projectId, 'tasks', taskId), {
-      progress: clamped,
+      progress,
       status,
       completedDate,
       updatedByUid: uid,
@@ -497,6 +498,119 @@ export async function deleteTaskInProject(
     await deleteDoc(doc(db, 'projects', projectId, 'tasks', taskId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function mapSnapshotTask(
+  id: string,
+  data: Record<string, unknown>,
+  fallbackProjectId: string
+): ProjectTask {
+  return {
+    id,
+    projectId: String(data.projectId || fallbackProjectId),
+    title: String(data.title || ''),
+    color: data.color ? String(data.color) : undefined,
+    assigneeUids: Array.isArray(data.assigneeUids)
+      ? data.assigneeUids.map(String)
+      : [],
+    assignedDate: String(data.assignedDate || ''),
+    dueDate: String(data.dueDate || ''),
+    completedDate: data.completedDate ? String(data.completedDate) : undefined,
+    status:
+      data.status === 'completed' || data.status === 'in_progress'
+        ? data.status
+        : 'not_started',
+    progress: Number(data.progress ?? 0),
+    notes: data.notes ? String(data.notes) : undefined,
+    alertsSent: Array.isArray(data.alertsSent)
+      ? data.alertsSent.map(String)
+      : [],
+    createdByUid: String(data.createdByUid || ''),
+    updatedByUid: String(data.updatedByUid || ''),
+  };
+}
+
+export async function fetchProjectTasksAndMembers(projectId: string): Promise<{
+  tasks: ProjectTask[];
+  members: TeamMember[];
+}> {
+  const tasksPath = `projects/${projectId}/tasks`;
+  const membersPath = `projects/${projectId}/members`;
+  try {
+    const [tasksSnap, membersSnap] = await Promise.all([
+      getDocs(collection(db, tasksPath)),
+      getDocs(collection(db, membersPath)),
+    ]);
+    return {
+      tasks: tasksSnap.docs.map((d) =>
+        mapSnapshotTask(d.id, d.data() as Record<string, unknown>, projectId)
+      ),
+      members: membersSnap.docs.map((d) =>
+        mapSnapshotMember(d.data() as Record<string, unknown>)
+      ),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, tasksPath);
+  }
+}
+
+export async function claimTaskAlert(
+  projectId: string,
+  taskId: string,
+  uid: string,
+  alertKey: string
+): Promise<boolean> {
+  const taskRef = doc(db, 'projects', projectId, 'tasks', taskId);
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(taskRef);
+      if (!snap.exists()) return false;
+      const data = snap.data() as Record<string, unknown>;
+      if (data.status === 'completed') return false;
+      const existing = Array.isArray(data.alertsSent)
+        ? data.alertsSent.map(String)
+        : [];
+      if (existing.includes(alertKey)) return false;
+
+      const nextAlerts = [...existing.slice(-29), alertKey];
+      tx.update(taskRef, {
+        alertsSent: nextAlerts,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function releaseTaskAlert(
+  projectId: string,
+  taskId: string,
+  uid: string,
+  alertKey: string
+): Promise<void> {
+  const taskRef = doc(db, 'projects', projectId, 'tasks', taskId);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(taskRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as Record<string, unknown>;
+      const existing = Array.isArray(data.alertsSent)
+        ? data.alertsSent.map(String)
+        : [];
+      if (!existing.includes(alertKey)) return;
+
+      tx.update(taskRef, {
+        alertsSent: existing.filter((k) => k !== alertKey),
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch {
+    // Ignore rollback errors on transient failure
   }
 }
 

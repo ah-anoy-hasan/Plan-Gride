@@ -19,12 +19,17 @@ interface RecipientInput {
 }
 
 interface NotifyRequestBody {
+  eventType?: string;
   projectName: string;
   taskTitle: string;
   assignedDate: string;
   dueDate: string;
+  completedDate?: string;
   assignedByName: string;
   workspaceUrl?: string;
+  emailSubject?: string;
+  notificationTitle?: string;
+  notificationMessage?: string;
   recipients: RecipientInput[];
 }
 
@@ -96,38 +101,95 @@ async function verifyFirebaseIdToken(
 function buildEmailContent(
   recipientName: string,
   payload: {
+    eventType: string;
     projectName: string;
     taskTitle: string;
     assignedDate: string;
     dueDate: string;
+    completedDate: string;
     assignedByName: string;
     workspaceUrl: string;
+    emailSubject: string;
+    notificationTitle: string;
+    notificationMessage: string;
   }
 ) {
   const startLabel = formatReadableDate(payload.assignedDate);
-  const deadlineLabel = formatReadableDate(payload.dueDate);
-  const subject = `Assigned to "${payload.taskTitle}" — PlanGrid`;
+  const deadlineLabel = `${formatReadableDate(payload.dueDate)}, 11:59 PM`;
+
+  const defaultSubject =
+    payload.eventType === 'completed'
+      ? `Completed: "${payload.taskTitle}" — PlanGrid`
+      : payload.eventType === 'one_third'
+      ? `Deadline Reminder: "${payload.taskTitle}" — PlanGrid`
+      : payload.eventType === 'overdue_tomorrow'
+      ? `Overdue Tomorrow: "${payload.taskTitle}" — PlanGrid`
+      : payload.eventType === 'overdue'
+      ? `Overdue: "${payload.taskTitle}" — PlanGrid`
+      : `Assigned to "${payload.taskTitle}" — PlanGrid`;
+
+  const defaultHeading =
+    payload.eventType === 'completed'
+      ? 'Task Completed'
+      : payload.eventType === 'one_third'
+      ? 'Deadline Reminder (1/3 Time Left)'
+      : payload.eventType === 'overdue_tomorrow'
+      ? 'Will Be Overdue Tomorrow'
+      : payload.eventType === 'overdue'
+      ? 'Task Overdue'
+      : 'New Task Assignment';
+
+  const defaultMessage =
+    payload.eventType === 'completed'
+      ? `The task "${payload.taskTitle}" in project "${payload.projectName}" has been marked as completed by ${payload.assignedByName}.`
+      : payload.eventType === 'one_third'
+      ? `The task "${payload.taskTitle}" in project "${payload.projectName}" has reached 1/3 time left before its deadline.`
+      : payload.eventType === 'overdue_tomorrow'
+      ? `The task "${payload.taskTitle}" in project "${payload.projectName}" is due tonight at 11:59 PM and will be overdue tomorrow.`
+      : payload.eventType === 'overdue'
+      ? `The task "${payload.taskTitle}" in project "${payload.projectName}" is now past its deadline.`
+      : `You have been assigned to the task "${payload.taskTitle}" in project "${payload.projectName}" by ${payload.assignedByName}.`;
+
+  const subject = payload.emailSubject || defaultSubject;
+  const heading = payload.notificationTitle || defaultHeading;
+  const message = payload.notificationMessage || defaultMessage;
+
+  const accentColor =
+    payload.eventType === 'completed'
+      ? '#16A34A'
+      : payload.eventType === 'overdue'
+      ? '#DC2626'
+      : payload.eventType === 'overdue_tomorrow'
+      ? '#D97706'
+      : '#1D4ED8';
 
   const text = [
     `Hi ${recipientName || 'there'},`,
     '',
-    `You have been assigned to the task "${payload.taskTitle}" in project "${payload.projectName}" by ${payload.assignedByName}.`,
+    message,
     '',
     `Starting Date: ${startLabel} (${payload.assignedDate})`,
     `Deadline: ${deadlineLabel} (${payload.dueDate})`,
+    ...(payload.completedDate
+      ? [`Completion Date: ${formatReadableDate(payload.completedDate)} (${payload.completedDate})`]
+      : []),
     ...(payload.workspaceUrl
-      ? ['', `Open PlanGrid to view your task: ${payload.workspaceUrl}`]
+      ? ['', `Open PlanGrid to view details: ${payload.workspaceUrl}`]
       : []),
     '',
     '— PlanGrid',
   ].join('\n');
 
   const safeName = escapeHtml(recipientName || 'there');
-  const safeTask = escapeHtml(payload.taskTitle);
+  const safeHeading = escapeHtml(heading);
+  const safeMessage = escapeHtml(message);
   const safeProject = escapeHtml(payload.projectName);
-  const safeAssigner = escapeHtml(payload.assignedByName);
+  const safeTask = escapeHtml(payload.taskTitle);
   const safeStart = escapeHtml(`${startLabel} (${payload.assignedDate})`);
   const safeDeadline = escapeHtml(`${deadlineLabel} (${payload.dueDate})`);
+  const safeCompleted = payload.completedDate
+    ? escapeHtml(`${formatReadableDate(payload.completedDate)} (${payload.completedDate})`)
+    : '';
   const safeUrl =
     payload.workspaceUrl && /^https?:\/\//i.test(payload.workspaceUrl)
       ? escapeHtml(payload.workspaceUrl)
@@ -136,19 +198,22 @@ function buildEmailContent(
   const html = `
     <div style="font-family:Inter,Arial,sans-serif;background:#F8FAFC;padding:24px;color:#0F172A;">
       <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;padding:24px;">
-        <div style="font-size:13px;font-weight:700;color:#1D4ED8;margin-bottom:12px;">PlanGrid</div>
-        <h2 style="margin:0 0 12px;font-size:18px;font-weight:700;color:#0F172A;">New Task Assignment</h2>
+        <div style="font-size:13px;font-weight:700;color:${accentColor};margin-bottom:12px;">PlanGrid</div>
+        <h2 style="margin:0 0 12px;font-size:18px;font-weight:700;color:#0F172A;">${safeHeading}</h2>
         <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#334155;">
           Hi ${safeName},<br/><br/>
-          You have been assigned to the task <strong>&ldquo;${safeTask}&rdquo;</strong> in project <strong>${safeProject}</strong> by ${safeAssigner}.
+          ${safeMessage}
         </p>
         <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:6px;padding:12px 14px;font-size:13px;margin-bottom:18px;">
+          <div style="margin-bottom:6px;"><strong style="color:#475569;">Project:</strong> <span style="color:#0F172A;">${safeProject}</span></div>
+          <div style="margin-bottom:6px;"><strong style="color:#475569;">Task:</strong> <span style="color:#0F172A;">${safeTask}</span></div>
           <div style="margin-bottom:6px;"><strong style="color:#475569;">Starting Date:</strong> <span style="color:#0F172A;">${safeStart}</span></div>
-          <div><strong style="color:#475569;">Deadline:</strong> <span style="color:#0F172A;">${safeDeadline}</span></div>
+          <div style="${safeCompleted ? 'margin-bottom:6px;' : ''}"><strong style="color:#475569;">Deadline:</strong> <span style="color:#0F172A;">${safeDeadline}</span></div>
+          ${safeCompleted ? `<div><strong style="color:#475569;">Completion Date:</strong> <span style="color:#15803D;">${safeCompleted}</span></div>` : ''}
         </div>
         ${
           safeUrl
-            ? `<a href="${safeUrl}" style="display:inline-block;background:#1D4ED8;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;padding:10px 16px;border-radius:6px;">Open Task in PlanGrid</a>`
+            ? `<a href="${safeUrl}" style="display:inline-block;background:${accentColor};color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;padding:10px 16px;border-radius:6px;">Open Task in PlanGrid</a>`
             : ''
         }
       </div>
@@ -250,15 +315,23 @@ async function startServer() {
     }
 
     const body = (req.body || {}) as Partial<NotifyRequestBody>;
+    const eventType = sanitizeLine(body.eventType || 'assigned', 40);
     const taskTitle = sanitizeLine(body.taskTitle, 180);
     const projectName = sanitizeLine(body.projectName, 120);
     const assignedDate = sanitizeLine(body.assignedDate, 10);
     const dueDate = sanitizeLine(body.dueDate, 10);
+    const completedDate = sanitizeLine(body.completedDate || '', 10);
     const assignedByName = sanitizeLine(
       body.assignedByName || caller.email,
       80
     );
     const workspaceUrl = sanitizeLine(body.workspaceUrl || '', 500);
+    const emailSubject = sanitizeLine(body.emailSubject || '', 240);
+    const notificationTitle = sanitizeLine(body.notificationTitle || '', 120);
+    const notificationMessage = sanitizeLine(
+      body.notificationMessage || '',
+      600
+    );
 
     if (!taskTitle || !projectName || !assignedDate || !dueDate) {
       res.status(400).json({ error: 'Missing required task details.' });
@@ -295,12 +368,17 @@ async function startServer() {
 
     for (const recipient of recipients) {
       const { subject, text, html } = buildEmailContent(recipient.name, {
+        eventType,
         projectName,
         taskTitle,
         assignedDate,
         dueDate,
+        completedDate,
         assignedByName,
         workspaceUrl,
+        emailSubject,
+        notificationTitle,
+        notificationMessage,
       });
 
       try {

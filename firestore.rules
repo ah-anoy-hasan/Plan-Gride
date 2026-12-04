@@ -86,8 +86,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'projectId', 'title', 'color', 'assigneeUids', 'assignedDate',
-          'dueDate', 'completedDate', 'status', 'progress', 'notes', 'createdByUid',
-          'updatedByUid', 'createdAt', 'updatedAt'
+          'dueDate', 'completedDate', 'status', 'progress', 'notes', 'alertsSent',
+          'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.id == taskId &&
         data.projectId == projectId &&
@@ -103,6 +103,11 @@ service cloud.firestore {
         data.status in ['not_started', 'in_progress', 'completed'] &&
         data.progress is number && data.progress >= 0 && data.progress <= 100 &&
         (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        (!('alertsSent' in data) || (
+          data.alertsSent is list &&
+          data.alertsSent.size() <= 30 &&
+          (data.alertsSent.size() == 0 || data.alertsSent[0] is string)
+        )) &&
         data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
         data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
         data.createdAt is timestamp &&
@@ -268,7 +273,8 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'color', 'assigneeUids', 'assignedDate', 'dueDate',
-            'completedDate', 'status', 'progress', 'notes', 'updatedByUid', 'updatedAt'
+            'completedDate', 'status', 'progress', 'notes', 'alertsSent',
+            'updatedByUid', 'updatedAt'
           ]);
 
         allow delete: if isVerified() &&
