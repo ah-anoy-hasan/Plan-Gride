@@ -36,6 +36,10 @@ jobs:
       - name: Build
         env:
           GITHUB_PAGES_BASE: ${{ steps.pages.outputs.base_path }}/
+          VITE_EMAILJS_SERVICE_ID: ${{ secrets.VITE_EMAILJS_SERVICE_ID }}
+          VITE_EMAILJS_TEMPLATE_ID: ${{ secrets.VITE_EMAILJS_TEMPLATE_ID }}
+          VITE_EMAILJS_PUBLIC_KEY: ${{ secrets.VITE_EMAILJS_PUBLIC_KEY }}
+          VITE_NOTIFICATION_API_URL: ${{ secrets.VITE_NOTIFICATION_API_URL }}
         run: npm run build
 
       - name: Add .nojekyll
