@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   CheckSquare,
@@ -59,7 +59,15 @@ export function RegularTaskView({
     return () => window.clearInterval(id);
   }, []);
 
-  if (tasks.length === 0) {
+  const orderedTasks = useMemo(
+    () => [
+      ...tasks.filter((t) => t.status !== 'completed'),
+      ...tasks.filter((t) => t.status === 'completed'),
+    ],
+    [tasks]
+  );
+
+  if (orderedTasks.length === 0) {
     return (
       <div className="rounded-lg border border-slate-200 bg-white px-6 py-14 text-center">
         <p className="font-display text-base font-semibold text-slate-900">
@@ -105,7 +113,7 @@ export function RegularTaskView({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 text-sm">
-            {tasks.map((task, idx) => {
+            {orderedTasks.map((task, idx) => {
               const isCompleted = task.status === 'completed';
               const passed = getPassedInfo(task.assignedDate, todayISO);
               const isFuture = !isCompleted && passed.isFuture;
