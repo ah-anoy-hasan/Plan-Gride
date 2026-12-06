@@ -377,9 +377,12 @@ export default function App() {
     dueDate: string;
     completedDate: string;
     completedByName: string;
+    assigneeUids: string[];
   }) => {
-    const teamRecipients = members.filter((m) => Boolean(m.email));
-    if (teamRecipients.length === 0) return;
+    const assignedRecipients = members.filter(
+      (m) => params.assigneeUids.includes(m.uid) && Boolean(m.email)
+    );
+    if (assignedRecipients.length === 0) return;
 
     void sendTaskNotificationEmail({
       eventType: 'completed',
@@ -392,12 +395,12 @@ export default function App() {
       emailSubject: `Completed: "${params.taskTitle}" — PlanGrid`,
       notificationTitle: 'Task Completed',
       notificationMessage: `"${params.taskTitle}" in project "${params.projectName}" was marked as completed by ${params.completedByName}.`,
-      recipients: teamRecipients,
+      recipients: assignedRecipients,
     }).then((result) => {
       if (result.sent && result.sentCount > 0) {
         showToast(
-          `Completion email sent to ${result.sentCount} team ${
-            result.sentCount === 1 ? 'member' : 'members'
+          `Completion email sent to ${result.sentCount} ${
+            result.sentCount === 1 ? 'assignee' : 'assignees'
           }`
         );
       } else if (result.error) {
@@ -883,6 +886,7 @@ export default function App() {
                             dueDate: task.dueDate,
                             completedDate: getTodayISO(),
                             completedByName: userProfile.displayName,
+                            assigneeUids: task.assigneeUids,
                           });
                         }
                       }}
@@ -904,6 +908,7 @@ export default function App() {
                             dueDate: task.dueDate,
                             completedDate: getTodayISO(),
                             completedByName: userProfile.displayName,
+                            assigneeUids: task.assigneeUids,
                           });
                         }
                       }}
@@ -991,6 +996,7 @@ export default function App() {
                   dueDate: data.dueDate,
                   completedDate: data.completedDate || getTodayISO(),
                   completedByName: userProfile.displayName,
+                  assigneeUids: data.assigneeUids,
                 });
               }
 

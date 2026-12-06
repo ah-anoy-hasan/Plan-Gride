@@ -32,17 +32,10 @@ export function getDeadlineAlertForTask(
   const daysLeft = diffDays(todayISO, task.dueDate);
   const sent = task.alertsSent ?? [];
 
-  // Notify assigned members plus the project owner (deduplicated later in notificationService)
-  const assignedMembers = members.filter(
+  // Notify only members assigned to this task
+  const recipients = members.filter(
     (m) => task.assigneeUids.includes(m.uid) && Boolean(m.email)
   );
-  const ownerMember = members.find(
-    (m) => m.uid === project.ownerId && Boolean(m.email)
-  );
-  const recipients = [
-    ...assignedMembers,
-    ...(ownerMember ? [ownerMember] : []),
-  ];
   if (recipients.length === 0) return null;
 
   const dueLabel = `${formatFullDate(task.dueDate)}, 11:59 PM`;

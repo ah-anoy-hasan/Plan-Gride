@@ -55,7 +55,10 @@ export function TaskModal({
   const [title, setTitle] = useState(task?.title ?? '');
   const [color, setColor] = useState<string>(defaultColor);
   const [assigneeUids, setAssigneeUids] = useState<string[]>(
-    task?.assigneeUids ?? (members.some((m) => m.uid === currentUid) ? [currentUid] : [])
+    task?.assigneeUids ??
+      (members.length === 1 && members[0].uid === currentUid
+        ? [currentUid]
+        : [])
   );
   const [assignedDate, setAssignedDate] = useState(
     task?.assignedDate ?? todayISO
