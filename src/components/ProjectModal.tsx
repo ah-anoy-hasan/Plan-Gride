@@ -1,12 +1,13 @@
 import { useState, FormEvent } from 'react';
 import { motion } from 'motion/react';
-import { X, User, Users, Check } from 'lucide-react';
+import { X, User, Users, Check, Layers } from 'lucide-react';
 import { Project, ProjectMode } from '../types/project';
 import { PROJECT_COLOR_PALETTE, pickUniqueColor } from '../data/seedData';
 
 interface ProjectModalProps {
   project: Project | null;
   existingProjects: Project[];
+  inCommonSpace?: boolean;
   onClose: () => void;
   onSave: (
     data: {
@@ -14,6 +15,7 @@ interface ProjectModalProps {
       description?: string;
       mode: ProjectMode;
       color: string;
+      inCommonSpace: boolean;
     },
     existingId?: string
   ) => Promise<void>;
@@ -22,6 +24,7 @@ interface ProjectModalProps {
 export function ProjectModal({
   project,
   existingProjects,
+  inCommonSpace = false,
   onClose,
   onSave,
 }: ProjectModalProps) {
@@ -36,6 +39,8 @@ export function ProjectModal({
   const [description, setDescription] = useState(project?.description ?? '');
   const [mode, setMode] = useState<ProjectMode>(project?.mode ?? 'group');
   const [color, setColor] = useState<string>(defaultColor);
+  const [includeInCommonSpace, setIncludeInCommonSpace] =
+    useState<boolean>(inCommonSpace);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -54,6 +59,7 @@ export function ProjectModal({
           description: description.trim() || undefined,
           mode,
           color,
+          inCommonSpace: includeInCommonSpace,
         },
         project?.id
       );
@@ -201,6 +207,43 @@ export function ProjectModal({
               </button>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setIncludeInCommonSpace((prev) => !prev)}
+            className={`w-full flex items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+              includeInCommonSpace
+                ? 'border-blue-600 bg-blue-50/70'
+                : 'border-slate-200 bg-slate-50/60 hover:border-slate-300'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Layers
+                className={`h-4 w-4 shrink-0 ${
+                  includeInCommonSpace ? 'text-blue-700' : 'text-slate-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900">
+                  Include in Common Space
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {includeInCommonSpace
+                    ? 'Tasks will also appear in Common Space.'
+                    : 'Separated — only visible inside this project.'}
+                </div>
+              </div>
+            </div>
+            <span
+              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                includeInCommonSpace
+                  ? 'border-blue-700 bg-blue-700 text-white'
+                  : 'border-slate-300 bg-white'
+              }`}
+            >
+              {includeInCommonSpace && <Check className="h-3 w-3" />}
+            </span>
+          </button>
 
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
             <button

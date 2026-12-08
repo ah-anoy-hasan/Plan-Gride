@@ -10,7 +10,7 @@ import {
   AlertTriangle,
   CheckCircle2,
 } from 'lucide-react';
-import { ProjectTask, TaskStatus, TeamMember } from '../types/project';
+import { Project, ProjectTask, TaskStatus, TeamMember } from '../types/project';
 import {
   diffDays,
   formatShortDate,
@@ -18,12 +18,19 @@ import {
   getRemainingInfo,
   getTodayISO,
 } from '../utils/dateUtils';
-import { getFallbackColor, TASK_COLOR_PALETTE } from '../data/seedData';
+import {
+  getFallbackColor,
+  PROJECT_COLOR_PALETTE,
+  TASK_COLOR_PALETTE,
+} from '../data/seedData';
 import { AssigneeDisplay } from './AssigneeDisplay';
 
 interface RegularTaskViewProps {
   tasks: ProjectTask[];
   members: TeamMember[];
+  projectsById?: Record<string, Project>;
+  membersByProject?: Record<string, TeamMember[]>;
+  showProjectColumn?: boolean;
   onToggleComplete: (task: ProjectTask) => void;
   onQuickStatus: (task: ProjectTask, status: TaskStatus) => void;
   onEditTask: (task: ProjectTask) => void;
@@ -42,6 +49,9 @@ const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
 export function RegularTaskView({
   tasks,
   members,
+  projectsById,
+  membersByProject,
+  showProjectColumn = false,
   onToggleComplete,
   onQuickStatus,
   onEditTask,
@@ -104,8 +114,13 @@ export function RegularTaskView({
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
               <th className="w-12 py-3 pl-4 pr-2 font-mono">#</th>
-              <th className="min-w-[260px] py-3 px-3">Task</th>
-              <th className="min-w-[200px] py-3 px-3">Assigned To</th>
+              <th className="min-w-[240px] py-3 px-3">Task</th>
+              {showProjectColumn && (
+                <th className="min-w-[150px] py-3 px-3 whitespace-nowrap">
+                  Project
+                </th>
+              )}
+              <th className="min-w-[190px] py-3 px-3">Assigned To</th>
               <th className="w-36 py-3 px-3 whitespace-nowrap">Dates</th>
               <th className="w-44 py-3 px-3 whitespace-nowrap">Deadline</th>
               <th className="w-60 py-3 px-3 whitespace-nowrap">Status</th>
@@ -155,9 +170,19 @@ export function RegularTaskView({
                 ? 'text-amber-700 font-semibold'
                 : 'text-slate-700 font-medium';
 
+              const rowProject = projectsById?.[task.projectId];
+              const rowProjectColor = rowProject
+                ? getFallbackColor(
+                    rowProject.color,
+                    rowProject.id,
+                    PROJECT_COLOR_PALETTE
+                  )
+                : '#64748B';
+              const rowMembers = membersByProject?.[task.projectId] ?? members;
+
               return (
                 <motion.tr
-                  key={task.id}
+                  key={`${task.projectId}-${task.id}`}
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{
@@ -212,9 +237,24 @@ export function RegularTaskView({
                     </div>
                   </td>
 
+                  {showProjectColumn && (
+                    <td className="py-3.5 px-3 align-middle whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 max-w-[170px]">
+                        <span
+                          style={{ backgroundColor: rowProjectColor }}
+                          className="h-2 w-2 shrink-0 rounded-[2px]"
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          {rowProject?.name || 'Project'}
+                        </span>
+                      </div>
+                    </td>
+                  )}
+
                   <td className="py-3.5 px-3 align-middle">
                     <AssigneeDisplay
-                      members={members}
+                      members={rowMembers}
                       assigneeUids={task.assigneeUids}
                     />
                   </td>

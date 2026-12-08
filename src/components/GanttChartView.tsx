@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Crosshair, Plus } from 'lucide-react';
-import { ProjectTask, TeamMember } from '../types/project';
+import { Project, ProjectTask, TeamMember } from '../types/project';
 import {
   addDaysISO,
   diffDays,
@@ -11,7 +11,11 @@ import {
   getTodayTimeFraction,
   parseISODate,
 } from '../utils/dateUtils';
-import { getFallbackColor, TASK_COLOR_PALETTE } from '../data/seedData';
+import {
+  getFallbackColor,
+  PROJECT_COLOR_PALETTE,
+  TASK_COLOR_PALETTE,
+} from '../data/seedData';
 import { AssigneeDisplay } from './AssigneeDisplay';
 
 type GanttScale = 'day' | 'week';
@@ -19,6 +23,9 @@ type GanttScale = 'day' | 'week';
 interface GanttChartViewProps {
   tasks: ProjectTask[];
   members: TeamMember[];
+  projectsById?: Record<string, Project>;
+  membersByProject?: Record<string, TeamMember[]>;
+  showProjectLabel?: boolean;
   onEditTask: (task: ProjectTask) => void;
   onCreateTask: () => void;
   hasFilters: boolean;
@@ -28,6 +35,9 @@ interface GanttChartViewProps {
 export function GanttChartView({
   tasks,
   members,
+  projectsById,
+  membersByProject,
+  showProjectLabel = false,
   onEditTask,
   onCreateTask,
   hasFilters,
@@ -260,9 +270,19 @@ export function GanttChartView({
                   : `${passed.days}d`
                 : passed.shortText;
 
+              const rowProject = projectsById?.[task.projectId];
+              const rowProjectColor = rowProject
+                ? getFallbackColor(
+                    rowProject.color,
+                    rowProject.id,
+                    PROJECT_COLOR_PALETTE
+                  )
+                : '#64748B';
+              const rowMembers = membersByProject?.[task.projectId] ?? members;
+
               return (
                 <div
-                  key={task.id}
+                  key={`${task.projectId}-${task.id}`}
                   onClick={() => onEditTask(task)}
                   onMouseEnter={() => setHoveredTaskId(task.id)}
                   onMouseLeave={() => setHoveredTaskId(null)}
@@ -290,12 +310,29 @@ export function GanttChartView({
                         {task.title}
                       </span>
                     </div>
-                    <div className="mt-0.5 pl-[42px]">
-                      <AssigneeDisplay
-                        members={members}
-                        assigneeUids={task.assigneeUids}
-                        compact
-                      />
+                    <div className="mt-0.5 pl-[42px] flex items-center gap-1.5 min-w-0">
+                      {showProjectLabel && rowProject && (
+                        <>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 shrink-0 max-w-[120px]">
+                            <span
+                              style={{ backgroundColor: rowProjectColor }}
+                              className="h-2 w-2 shrink-0 rounded-[2px]"
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{rowProject.name}</span>
+                          </span>
+                          <span className="text-slate-300 text-[11px]" aria-hidden="true">
+                            ·
+                          </span>
+                        </>
+                      )}
+                      <div className="min-w-0 truncate">
+                        <AssigneeDisplay
+                          members={rowMembers}
+                          assigneeUids={task.assigneeUids}
+                          compact
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -442,8 +479,10 @@ export function GanttChartView({
                     ? plannedWidthPx
                     : Math.min(plannedWidthPx, elapsedDaysInPlan * dayWidth);
 
+                  const rowProject = projectsById?.[task.projectId];
+                  const rowMembers = membersByProject?.[task.projectId] ?? members;
                   const assignedNames = task.assigneeUids
-                    .map((uid) => members.find((m) => m.uid === uid)?.name)
+                    .map((uid) => rowMembers.find((m) => m.uid === uid)?.name)
                     .filter(Boolean)
                     .join(', ');
 
@@ -490,7 +529,7 @@ export function GanttChartView({
 
                   return (
                     <div
-                      key={task.id}
+                      key={`${task.projectId}-${task.id}`}
                       onMouseEnter={() => setHoveredTaskId(task.id)}
                       onMouseLeave={() => setHoveredTaskId(null)}
                       className={`h-14 box-border border-b border-slate-200 last:border-b-0 relative flex items-center transition-colors duration-150 ${
@@ -507,7 +546,7 @@ export function GanttChartView({
                         }}
                         style={{ left: `${leftPx}px` }}
                         className="absolute flex items-center gap-2.5 z-10"
-                        title={`${task.title} · ${task.assignedDate} → ${task.dueDate} 11:59 PM (${simpleStatusLabel})`}
+                        title={`${showProjectLabel && rowProject ? `[${rowProject.name}] ` : ''}${task.title} · ${task.assignedDate} → ${task.dueDate} 11:59 PM (${simpleStatusLabel})`}
                       >
                         <motion.button
                           type="button"
@@ -575,6 +614,16 @@ export function GanttChartView({
                           <span className="text-slate-700 font-medium">
                             {assignedNames || 'Unassigned'}
                           </span>
+                          {showProjectLabel && rowProject && (
+                            <>
+                              <span className="text-slate-300" aria-hidden="true">
+                                ·
+                              </span>
+                              <span className="text-slate-500 font-medium">
+                                {rowProject.name}
+                              </span>
+                            </>
+                          )}
                         </button>
                       </motion.div>
                     </div>

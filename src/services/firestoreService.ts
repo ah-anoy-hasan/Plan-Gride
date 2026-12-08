@@ -47,7 +47,11 @@ function clampString(value: string, maxLen: number): string {
 export async function upsertUserProfile(
   user: User,
   preferredName?: string
-): Promise<{ displayName: string; email: string }> {
+): Promise<{
+  displayName: string;
+  email: string;
+  commonSpaceProjectIds: string[];
+}> {
   const userRef = doc(db, 'users', user.uid);
   const path = `users/${user.uid}`;
   const email = clampString(user.email || '', 254);
@@ -64,15 +68,25 @@ export async function upsertUserProfile(
         uid: user.uid,
         email,
         displayName: cleanName,
+        commonSpaceProjectIds: [],
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      return { displayName: cleanName, email };
+      return {
+        displayName: cleanName,
+        email,
+        commonSpaceProjectIds: [],
+      };
     } else {
       const existingData = snap.data();
       const nextName = preferredName
         ? cleanName
         : clampString(existingData.displayName || cleanName, 80);
+      const commonSpaceProjectIds = Array.isArray(
+        existingData.commonSpaceProjectIds
+      )
+        ? existingData.commonSpaceProjectIds.map(String).slice(0, 100)
+        : [];
       if (
         (preferredName && nextName !== existingData.displayName) ||
         email !== existingData.email
@@ -83,10 +97,29 @@ export async function upsertUserProfile(
           updatedAt: serverTimestamp(),
         });
       }
-      return { displayName: nextName, email };
+      return { displayName: nextName, email, commonSpaceProjectIds };
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateUserCommonSpaceProjects(
+  uid: string,
+  projectIds: string[]
+): Promise<string[]> {
+  const path = `users/${uid}`;
+  const sanitized = Array.from(
+    new Set(projectIds.map((id) => clampString(id, 128)).filter(Boolean))
+  ).slice(0, 100);
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      commonSpaceProjectIds: sanitized,
+      updatedAt: serverTimestamp(),
+    });
+    return sanitized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
   FolderKanban,
+  Layers,
   Plus,
   Users,
   User,
@@ -9,6 +10,7 @@ import {
   Share2,
   X,
   LogOut,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { Project, ProjectMode, TeamMember, UserProfile } from '../types/project';
 import { getFallbackColor, PROJECT_COLOR_PALETTE } from '../data/seedData';
@@ -17,6 +19,10 @@ import { getMemberInitials } from '../utils/dateUtils';
 interface SidebarProps {
   projects: Project[];
   activeProject: Project | null;
+  isAllProjects: boolean;
+  commonSpaceProjectIds: string[];
+  onSelectAllProjects: () => void;
+  onManageCommonSpace: () => void;
   members: TeamMember[];
   userProfile: UserProfile;
   onSelectProject: (projectId: string) => void;
@@ -35,6 +41,10 @@ interface SidebarProps {
 export function Sidebar({
   projects,
   activeProject,
+  isAllProjects,
+  commonSpaceProjectIds,
+  onSelectAllProjects,
+  onManageCommonSpace,
   members,
   userProfile,
   onSelectProject,
@@ -51,6 +61,9 @@ export function Sidebar({
 }: SidebarProps) {
   const currentUid = userProfile.uid;
   const isCreator = activeProject?.ownerId === currentUid;
+  const commonSpaceCount = projects.filter((p) =>
+    commonSpaceProjectIds.includes(p.id)
+  ).length;
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-white border-r border-slate-200 w-64 shrink-0">
@@ -75,6 +88,58 @@ export function Sidebar({
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        {/* Common Space */}
+        {projects.length > 0 && (
+          <section>
+            <div className="flex items-center justify-between px-2 mb-1.5">
+              <h2 className="text-xs font-semibold text-slate-500">
+                Common Space
+              </h2>
+              <button
+                type="button"
+                onClick={onManageCommonSpace}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0"
+                title="Choose projects for Common Space"
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                Select
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectAllProjects();
+                onCloseMobile();
+              }}
+              className={`w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left transition-colors ${
+                isAllProjects
+                  ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                  : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Layers
+                  className={`h-4 w-4 shrink-0 ${
+                    isAllProjects ? 'text-blue-700' : 'text-slate-500'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold">
+                    Common Space
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {commonSpaceCount === 0
+                      ? 'No projects selected'
+                      : `${commonSpaceCount} of ${projects.length} ${
+                          projects.length === 1 ? 'project' : 'projects'
+                        }`}
+                  </div>
+                </div>
+              </div>
+            </button>
+          </section>
+        )}
+
         {/* Projects */}
         <section>
           <div className="flex items-center justify-between px-2 mb-2">
@@ -91,7 +156,7 @@ export function Sidebar({
 
           <ul className="space-y-1">
             {projects.map((proj) => {
-              const isActive = proj.id === activeProject?.id;
+              const isActive = !isAllProjects && proj.id === activeProject?.id;
               const canDelete =
                 proj.ownerId === currentUid && projects.length > 1;
               const projColor = getFallbackColor(
@@ -126,6 +191,14 @@ export function Sidebar({
                       <span className="truncate text-sm font-medium">
                         {proj.name}
                       </span>
+                      {commonSpaceProjectIds.includes(proj.id) && (
+                        <span
+                          title="Included in Common Space"
+                          className="inline-flex shrink-0 text-blue-600"
+                        >
+                          <Layers className="h-3 w-3" />
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 pl-[18px] text-xs text-slate-500 tabular-nums">
                       {proj.mode === 'solo' ? 'Solo' : 'Group'} ·{' '}

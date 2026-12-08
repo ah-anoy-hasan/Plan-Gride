@@ -1,8 +1,8 @@
-import { Share2, Menu, Plus, Search, X, LayoutList, GanttChart } from 'lucide-react';
+import { Share2, Menu, Plus, Search, X, LayoutList, GanttChart, Layers, SlidersHorizontal } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   Project,
@@ -22,7 +22,6 @@ import {
   deleteProjectById,
   deleteTaskInProject,
   fetchProjectInvite,
-  fetchProjectTasksAndMembers,
   mapSnapshotMember,
   mapSnapshotTask,
   quickUpdateTaskStatus,
@@ -32,6 +31,7 @@ import {
   updateDisplayNameAcrossProjects,
   updateProjectDetails,
   updateTaskInProject,
+  updateUserCommonSpaceProjects,
   upsertUserProfile,
 } from './services/firestoreService';
 import { getFallbackColor, PROJECT_COLOR_PALETTE } from './data/seedData';
@@ -41,6 +41,7 @@ import { RegularTaskView } from './components/RegularTaskView';
 import { GanttChartView } from './components/GanttChartView';
 import { TaskModal } from './components/TaskModal';
 import { ProjectModal } from './components/ProjectModal';
+import { CommonSpaceModal, CommonSpaceProjectPicker } from './components/CommonSpaceModal';
 import { InviteModal } from './components/InviteModal';
 import { ProfileModal } from './components/ProfileModal';
 import {
@@ -51,6 +52,8 @@ import { getDeadlineAlertForTask } from './utils/taskAlertUtils';
 import { getTodayISO } from './utils/dateUtils';
 
 type SortOption = 'deadline_asc' | 'assigned_asc' | 'title_asc';
+
+const ALL_PROJECTS_ID = '__all__';
 
 function readInviteParamsFromUrl(): { inviteId: string | null; projectName: string | null } {
   const params = new URLSearchParams(window.location.search);
@@ -80,11 +83,16 @@ export default function App() {
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
-  const [members, setMembers] = useState<TeamMember[]>([]);
-  const [tasks, setTasks] = useState<ProjectTask[]>([]);
+  const [membersByProject, setMembersByProject] = useState<
+    Record<string, TeamMember[]>
+  >({});
+  const [tasksByProject, setTasksByProject] = useState<
+    Record<string, ProjectTask[]>
+  >({});
 
   const [viewMode, setViewMode] = useState<ViewMode>('gantt');
   const [searchQuery, setSearchQuery] = useState('');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<SortOption>('deadline_asc');
@@ -102,7 +110,10 @@ export default function App() {
     project: Project | null;
   }>({ open: false, project: null });
 
-  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [inviteModalProjectId, setInviteModalProjectId] = useState<
+    string | null
+  >(null);
+  const [commonSpaceModalOpen, setCommonSpaceModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [todayTick, setTodayTick] = useState(getTodayISO);
   const inFlightAlertsRef = useRef<Set<string>>(new Set());
@@ -123,8 +134,14 @@ export default function App() {
   };
 
   const hydrateVerifiedUser = async (user: User, preferredName?: string) => {
-    const { displayName, email } = await upsertUserProfile(user, preferredName);
-    const profile: UserProfile = { uid: user.uid, email, displayName };
+    const { displayName, email, commonSpaceProjectIds } =
+      await upsertUserProfile(user, preferredName);
+    const profile: UserProfile = {
+      uid: user.uid,
+      email,
+      displayName,
+      commonSpaceProjectIds,
+    };
     setUserProfile(profile);
     setJoinName(displayName);
 
@@ -155,13 +172,44 @@ export default function App() {
         setUserProfile(null);
         setProjects([]);
         setActiveProjectId('');
-        setMembers([]);
-        setTasks([]);
+        setMembersByProject({});
+        setTasksByProject({});
       }
       setAuthReady(true);
     });
     return () => unsub();
   }, []);
+
+  // Sync user profile preferences (displayName, commonSpaceProjectIds) in real time
+  useEffect(() => {
+    if (!userProfile?.uid) return;
+    const userPath = `users/${userProfile.uid}`;
+    const unsub = onSnapshot(
+      doc(db, 'users', userProfile.uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as Record<string, unknown>;
+        const nextIds = Array.isArray(data.commonSpaceProjectIds)
+          ? data.commonSpaceProjectIds.map(String)
+          : [];
+        const nextName =
+          typeof data.displayName === 'string' && data.displayName
+            ? data.displayName
+            : undefined;
+        setUserProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(nextName ? { displayName: nextName } : {}),
+                commonSpaceProjectIds: nextIds,
+              }
+            : prev
+        );
+      },
+      (error) => handleFirestoreError(error, OperationType.GET, userPath)
+    );
+    return () => unsub();
+  }, [userProfile?.uid]);
 
   // Real-time Projects subscription
   useEffect(() => {
@@ -194,6 +242,9 @@ export default function App() {
         });
         setProjects(list);
         setActiveProjectId((prev) => {
+          if (prev === ALL_PROJECTS_ID && list.length > 0) {
+            return ALL_PROJECTS_ID;
+          }
           if (prev && list.some((p) => p.id === prev)) return prev;
           return list[0]?.id ?? '';
         });
@@ -221,55 +272,144 @@ export default function App() {
     }
   }, [pendingInvite, projects, userProfile?.uid]);
 
-  const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null,
-    [projects, activeProjectId]
+  const isAllProjects = activeProjectId === ALL_PROJECTS_ID && projects.length > 0;
+
+  const commonSpaceProjectIds = useMemo(() => {
+    const validIds = new Set(projects.map((p) => p.id));
+    return (userProfile?.commonSpaceProjectIds ?? []).filter((id) =>
+      validIds.has(id)
+    );
+  }, [userProfile?.commonSpaceProjectIds, projects]);
+
+  const commonSpaceProjects = useMemo(
+    () => projects.filter((p) => commonSpaceProjectIds.includes(p.id)),
+    [projects, commonSpaceProjectIds]
   );
 
-  // Real-time Members & Tasks for Active Project
+  const activeProject = useMemo(
+    () =>
+      isAllProjects
+        ? null
+        : projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null,
+    [projects, activeProjectId, isAllProjects]
+  );
+
+  const projectsById = useMemo(() => {
+    const map: Record<string, Project> = {};
+    for (const p of projects) {
+      map[p.id] = p;
+    }
+    return map;
+  }, [projects]);
+
+  const activeMembers = useMemo(
+    () => (activeProject ? membersByProject[activeProject.id] ?? [] : []),
+    [activeProject, membersByProject]
+  );
+
+  const filterMembers = useMemo(() => {
+    if (!isAllProjects) return activeMembers;
+    const byUid = new Map<string, TeamMember>();
+    for (const p of commonSpaceProjects) {
+      for (const m of membersByProject[p.id] ?? []) {
+        if (!byUid.has(m.uid)) {
+          byUid.set(m.uid, m);
+        }
+      }
+    }
+    return Array.from(byUid.values());
+  }, [isAllProjects, activeMembers, commonSpaceProjects, membersByProject]);
+
+  const displayedTasks = useMemo(() => {
+    if (isAllProjects) {
+      return commonSpaceProjects.flatMap((p) => tasksByProject[p.id] ?? []);
+    }
+    return activeProject ? tasksByProject[activeProject.id] ?? [] : [];
+  }, [isAllProjects, commonSpaceProjects, tasksByProject, activeProject]);
+
+  const projectIdsKey = useMemo(
+    () =>
+      projects
+        .map((p) => p.id)
+        .sort()
+        .join(','),
+    [projects]
+  );
+
+  // Real-time Members & Tasks across all user projects
   useEffect(() => {
-    if (!userProfile || !activeProject) {
-      setMembers([]);
-      setTasks([]);
+    if (!userProfile || !projectIdsKey) {
+      setMembersByProject({});
+      setTasksByProject({});
       return;
     }
 
-    const membersPath = `projects/${activeProject.id}/members`;
-    const tasksPath = `projects/${activeProject.id}/tasks`;
+    const ids = projectIdsKey.split(',').filter(Boolean);
+    const idSet = new Set(ids);
 
-    const unsubMembers = onSnapshot(
-      collection(db, membersPath),
-      (snap) => {
-        setMembers(
-          snap.docs.map((d) =>
-            mapSnapshotMember(d.data() as Record<string, unknown>)
-          )
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, membersPath)
-    );
+    setMembersByProject((prev) => {
+      const next: Record<string, TeamMember[]> = {};
+      for (const id of ids) {
+        if (prev[id]) next[id] = prev[id];
+      }
+      return next;
+    });
+    setTasksByProject((prev) => {
+      const next: Record<string, ProjectTask[]> = {};
+      for (const id of ids) {
+        if (prev[id]) next[id] = prev[id];
+      }
+      return next;
+    });
 
-    const unsubTasks = onSnapshot(
-      collection(db, tasksPath),
-      (snap) => {
-        setTasks(
-          snap.docs.map((d) =>
-            mapSnapshotTask(
-              d.id,
-              d.data() as Record<string, unknown>,
-              activeProject.id
-            )
-          )
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, tasksPath)
-    );
+    const unsubs: (() => void)[] = [];
+
+    for (const projectId of ids) {
+      if (!idSet.has(projectId)) continue;
+      const membersPath = `projects/${projectId}/members`;
+      const tasksPath = `projects/${projectId}/tasks`;
+
+      unsubs.push(
+        onSnapshot(
+          collection(db, membersPath),
+          (snap) => {
+            setMembersByProject((prev) => ({
+              ...prev,
+              [projectId]: snap.docs.map((d) =>
+                mapSnapshotMember(d.data() as Record<string, unknown>)
+              ),
+            }));
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, membersPath)
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          collection(db, tasksPath),
+          (snap) => {
+            setTasksByProject((prev) => ({
+              ...prev,
+              [projectId]: snap.docs.map((d) =>
+                mapSnapshotTask(
+                  d.id,
+                  d.data() as Record<string, unknown>,
+                  projectId
+                )
+              ),
+            }));
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, tasksPath)
+        )
+      );
+    }
 
     return () => {
-      unsubMembers();
-      unsubTasks();
+      for (const unsub of unsubs) {
+        unsub();
+      }
     };
-  }, [userProfile?.uid, activeProject?.id]);
+  }, [userProfile?.uid, projectIdsKey]);
 
   // Automated deadline alerts: 1/3 left, overdue tomorrow (due tonight 11:59 PM), and overdue
   const evaluateProjectAlerts = async (
@@ -329,48 +469,25 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!userProfile || !activeProject || members.length === 0) return;
-    void evaluateProjectAlerts(
-      activeProject,
-      tasks,
-      members,
-      userProfile.uid,
-      userProfile.displayName
-    );
-  }, [userProfile?.uid, activeProject?.id, tasks, members, todayTick]);
-
-  useEffect(() => {
     if (!userProfile || projects.length === 0) return;
-    let cancelled = false;
-
-    const checkOtherProjects = async () => {
-      for (const project of projects) {
-        if (cancelled) return;
-        if (project.id === activeProject?.id) continue;
-        try {
-          const { tasks: pTasks, members: pMembers } =
-            await fetchProjectTasksAndMembers(project.id);
-          if (cancelled) return;
-          await evaluateProjectAlerts(
-            project,
-            pTasks,
-            pMembers,
-            userProfile.uid,
-            userProfile.displayName
-          );
-        } catch {
-          // Ignore background fetch errors if a project is deleted mid-flight
-        }
+    for (const project of projects) {
+      const projectTasks = tasksByProject[project.id];
+      const projectMembers = membersByProject[project.id];
+      if (!projectTasks || !projectMembers || projectMembers.length === 0) {
+        continue;
       }
-    };
-
-    void checkOtherProjects();
-    return () => {
-      cancelled = true;
-    };
-  }, [userProfile?.uid, projects, todayTick]);
+      void evaluateProjectAlerts(
+        project,
+        projectTasks,
+        projectMembers,
+        userProfile.uid,
+        userProfile.displayName
+      );
+    }
+  }, [userProfile?.uid, projects, tasksByProject, membersByProject, todayTick]);
 
   const sendCompletionNotification = (params: {
+    projectId: string;
     projectName: string;
     taskTitle: string;
     assignedDate: string;
@@ -379,7 +496,8 @@ export default function App() {
     completedByName: string;
     assigneeUids: string[];
   }) => {
-    const assignedRecipients = members.filter(
+    const projectMembers = membersByProject[params.projectId] ?? [];
+    const assignedRecipients = projectMembers.filter(
       (m) => params.assigneeUids.includes(m.uid) && Boolean(m.email)
     );
     if (assignedRecipients.length === 0) return;
@@ -434,7 +552,7 @@ export default function App() {
           email: userProfile.email,
           displayName: cleanName,
         },
-        members.length + 1
+        activeMembers.length + 1
       );
 
       const joinedName = pendingInvite.projectName;
@@ -462,17 +580,33 @@ export default function App() {
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
-    const list = tasks.filter((task) => {
+    const list = displayedTasks.filter((task) => {
+      if (isAllProjects && projectFilter !== 'all') {
+        if (task.projectId !== projectFilter) return false;
+      }
+
       if (q) {
+        const taskMembers =
+          membersByProject[task.projectId] ?? filterMembers;
+        const taskProjectName =
+          projectsById[task.projectId]?.name.toLowerCase() ?? '';
         const matchesTitle = task.title.toLowerCase().includes(q);
         const matchesNotes = task.notes?.toLowerCase().includes(q);
+        const matchesProject = isAllProjects && taskProjectName.includes(q);
         const matchesAssignee = task.assigneeUids.some((uid) =>
-          members
+          taskMembers
             .find((m) => m.uid === uid)
             ?.name.toLowerCase()
             .includes(q)
         );
-        if (!matchesTitle && !matchesNotes && !matchesAssignee) return false;
+        if (
+          !matchesTitle &&
+          !matchesNotes &&
+          !matchesProject &&
+          !matchesAssignee
+        ) {
+          return false;
+        }
       }
 
       if (assigneeFilter !== 'all') {
@@ -493,20 +627,51 @@ export default function App() {
       }
       return a.title.localeCompare(b.title);
     });
-  }, [tasks, members, searchQuery, assigneeFilter, statusFilter, sortBy]);
+  }, [
+    displayedTasks,
+    isAllProjects,
+    projectFilter,
+    membersByProject,
+    filterMembers,
+    projectsById,
+    searchQuery,
+    assigneeFilter,
+    statusFilter,
+    sortBy,
+  ]);
 
   const completedCount = useMemo(
-    () => tasks.filter((t) => t.status === 'completed').length,
-    [tasks]
+    () => displayedTasks.filter((t) => t.status === 'completed').length,
+    [displayedTasks]
   );
 
   const hasFilters =
     searchQuery.trim() !== '' ||
+    (isAllProjects && projectFilter !== 'all') ||
     assigneeFilter !== 'all' ||
     statusFilter !== 'all';
 
+  const handleSaveCommonSpaceProjects = async (nextIds: string[]) => {
+    if (!userProfile) return;
+    const saved = await updateUserCommonSpaceProjects(userProfile.uid, nextIds);
+    setUserProfile((prev) =>
+      prev ? { ...prev, commonSpaceProjectIds: saved } : prev
+    );
+    if (projectFilter !== 'all' && !saved.includes(projectFilter)) {
+      setProjectFilter('all');
+    }
+    showToast(
+      saved.length === 0
+        ? 'Common Space cleared'
+        : `Common Space updated (${saved.length} ${
+            saved.length === 1 ? 'project' : 'projects'
+          })`
+    );
+  };
+
   const clearFilters = () => {
     setSearchQuery('');
+    setProjectFilter('all');
     setAssigneeFilter('all');
     setStatusFilter('all');
   };
@@ -543,13 +708,24 @@ export default function App() {
       )
     : '#1D4ED8';
 
+  const inviteProject = inviteModalProjectId
+    ? projectsById[inviteModalProjectId] ?? null
+    : null;
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900">
       <Sidebar
         projects={projects}
         activeProject={activeProject}
-        members={members}
+        isAllProjects={isAllProjects}
+        commonSpaceProjectIds={commonSpaceProjectIds}
+        onSelectAllProjects={() => {
+          setActiveProjectId(ALL_PROJECTS_ID);
+          clearFilters();
+        }}
+        onManageCommonSpace={() => setCommonSpaceModalOpen(true)}
+        members={activeMembers}
         userProfile={userProfile}
         onSelectProject={(id) => {
           setActiveProjectId(id);
@@ -563,6 +739,13 @@ export default function App() {
         }
         onDeleteProject={async (projId) => {
           await deleteProjectById(projId);
+          if (commonSpaceProjectIds.includes(projId)) {
+            const nextIds = commonSpaceProjectIds.filter((id) => id !== projId);
+            await updateUserCommonSpaceProjects(userProfile.uid, nextIds);
+            setUserProfile((prev) =>
+              prev ? { ...prev, commonSpaceProjectIds: nextIds } : prev
+            );
+          }
           showToast('Project deleted');
         }}
         onChangeMode={async (projId, mode: ProjectMode) => {
@@ -574,13 +757,17 @@ export default function App() {
             mode,
           });
         }}
-        onOpenInvite={() => setInviteModalOpen(true)}
+        onOpenInvite={() => {
+          if (activeProject) {
+            setInviteModalProjectId(activeProject.id);
+          }
+        }}
         onRemoveMember={async (memberUid) => {
           if (!activeProject) return;
           await removeProjectMember(
             activeProject.id,
             memberUid,
-            members.length - 1
+            activeMembers.length - 1
           );
           showToast('Member removed');
         }}
@@ -610,43 +797,69 @@ export default function App() {
               className="flex items-center gap-2 text-sm min-w-0"
             >
               <span className="text-slate-400 whitespace-nowrap shrink-0">
-                Projects
+                {isAllProjects ? 'Workspace' : 'Projects'}
               </span>
               <span className="text-slate-300" aria-hidden="true">
                 /
               </span>
-              {activeProject && (
-                <span
-                  style={{ backgroundColor: activeProjectColor }}
-                  className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+              {isAllProjects ? (
+                <Layers
+                  className="h-3.5 w-3.5 shrink-0 text-blue-700"
                   aria-hidden="true"
                 />
+              ) : (
+                activeProject && (
+                  <span
+                    style={{ backgroundColor: activeProjectColor }}
+                    className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                    aria-hidden="true"
+                  />
+                )
               )}
               <span className="truncate font-display font-semibold text-slate-900">
-                {activeProject ? activeProject.name : 'Workspace'}
+                {isAllProjects
+                  ? 'Common Space'
+                  : activeProject
+                  ? activeProject.name
+                  : 'Workspace'}
               </span>
             </nav>
           </div>
 
-          {activeProject && (
+          {(isAllProjects || activeProject) && (
             <div className="flex items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setInviteModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Share2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Share Link</span>
-              </button>
+              {isAllProjects ? (
+                <button
+                  type="button"
+                  onClick={() => setCommonSpaceModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>Select Projects</span>
+                </button>
+              ) : (
+                activeProject && (
+                  <button
+                    type="button"
+                    onClick={() => setInviteModalProjectId(activeProject.id)}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Share Link</span>
+                  </button>
+                )
+              )}
 
-              <button
-                type="button"
-                onClick={() => setTaskModalState({ open: true, task: null })}
-                className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                New Task
-              </button>
+              {(!isAllProjects || commonSpaceProjects.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => setTaskModalState({ open: true, task: null })}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-blue-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  New Task
+                </button>
+              )}
             </div>
           )}
         </header>
@@ -717,7 +930,7 @@ export default function App() {
             )}
           </AnimatePresence>
 
-          {!activeProject ? (
+          {!isAllProjects && !activeProject ? (
             <div className="rounded-lg border border-slate-200 bg-white px-6 py-16 text-center">
               <h1 className="font-display text-lg font-semibold text-slate-900">
                 Create your first project
@@ -735,21 +948,59 @@ export default function App() {
                 </button>
               </div>
             </div>
+          ) : isAllProjects && commonSpaceProjects.length === 0 ? (
+            <div className="mx-auto max-w-lg rounded-lg border border-slate-200 bg-white p-6 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-blue-50 text-blue-700">
+                  <Layers className="h-4 w-4" />
+                </div>
+                <div>
+                  <h1 className="font-display text-lg font-bold text-slate-900">
+                    Choose Projects for Common Space
+                  </h1>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Only the projects you select below will appear in Common
+                    Space. Any project you leave unselected stays separated.
+                  </p>
+                </div>
+              </div>
+
+              <CommonSpaceProjectPicker
+                projects={projects}
+                selectedIds={commonSpaceProjectIds}
+                tasksByProject={tasksByProject}
+                submitLabel="Open Common Space"
+                onSave={handleSaveCommonSpaceProjects}
+              />
+            </div>
           ) : (
             <>
               <div className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-3">
-                    <span
-                      style={{ backgroundColor: activeProjectColor }}
-                      className="h-3.5 w-3.5 shrink-0 rounded-[4px]"
-                      aria-hidden="true"
-                    />
+                    {isAllProjects ? (
+                      <Layers
+                        className="h-4 w-4 shrink-0 text-blue-700"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span
+                        style={{ backgroundColor: activeProjectColor }}
+                        className="h-3.5 w-3.5 shrink-0 rounded-[4px]"
+                        aria-hidden="true"
+                      />
+                    )}
                     <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
-                      {activeProject.name}
+                      {isAllProjects ? 'Common Space' : activeProject?.name}
                     </h1>
                     <span className="text-xs text-slate-500 tabular-nums">
-                      {tasks.length} {tasks.length === 1 ? 'task' : 'tasks'} ·{' '}
+                      {isAllProjects
+                        ? `${commonSpaceProjects.length} of ${projects.length} ${
+                            projects.length === 1 ? 'project' : 'projects'
+                          } · `
+                        : ''}
+                      {displayedTasks.length}{' '}
+                      {displayedTasks.length === 1 ? 'task' : 'tasks'} ·{' '}
                       {completedCount} completed
                     </span>
                   </div>
@@ -814,10 +1065,30 @@ export default function App() {
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search tasks..."
+                        placeholder={
+                          isAllProjects
+                            ? 'Search tasks or projects...'
+                            : 'Search tasks...'
+                        }
                         className="h-8 w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                       />
                     </div>
+
+                    {isAllProjects && commonSpaceProjects.length > 1 && (
+                      <select
+                        aria-label="Filter by project"
+                        value={projectFilter}
+                        onChange={(e) => setProjectFilter(e.target.value)}
+                        className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
+                      >
+                        <option value="all">Selected Projects</option>
+                        {commonSpaceProjects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
 
                     <select
                       aria-label="Filter by assignee"
@@ -826,7 +1097,7 @@ export default function App() {
                       className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                     >
                       <option value="all">All Assignees</option>
-                      {members.map((m) => (
+                      {filterMembers.map((m) => (
                         <option key={m.uid} value={m.uid}>
                           {m.name}
                         </option>
@@ -861,7 +1132,7 @@ export default function App() {
 
               <AnimatePresence mode="wait">
                 <motion.div
-                  key={`${activeProject.id}-${viewMode}`}
+                  key={`${isAllProjects ? ALL_PROJECTS_ID : activeProject?.id ?? 'none'}-${viewMode}`}
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
@@ -870,17 +1141,23 @@ export default function App() {
                   {viewMode === 'regular' ? (
                     <RegularTaskView
                       tasks={filteredTasks}
-                      members={members}
+                      members={filterMembers}
+                      projectsById={projectsById}
+                      membersByProject={membersByProject}
+                      showProjectColumn={isAllProjects}
                       onToggleComplete={async (task) => {
+                        const targetProject = projectsById[task.projectId];
+                        if (!targetProject) return;
                         const becomingCompleted = task.status !== 'completed';
                         await toggleTaskCompleteInProject(
-                          activeProject.id,
+                          targetProject.id,
                           task,
                           userProfile.uid
                         );
                         if (becomingCompleted) {
                           sendCompletionNotification({
-                            projectName: activeProject.name,
+                            projectId: targetProject.id,
+                            projectName: targetProject.name,
                             taskTitle: task.title,
                             assignedDate: task.assignedDate,
                             dueDate: task.dueDate,
@@ -891,18 +1168,21 @@ export default function App() {
                         }
                       }}
                       onQuickStatus={async (task, nextStatus) => {
+                        const targetProject = projectsById[task.projectId];
+                        if (!targetProject) return;
                         const becomingCompleted =
                           task.status !== 'completed' &&
                           nextStatus === 'completed';
                         await quickUpdateTaskStatus(
-                          activeProject.id,
+                          targetProject.id,
                           task.id,
                           userProfile.uid,
                           nextStatus
                         );
                         if (becomingCompleted) {
                           sendCompletionNotification({
-                            projectName: activeProject.name,
+                            projectId: targetProject.id,
+                            projectName: targetProject.name,
                             taskTitle: task.title,
                             assignedDate: task.assignedDate,
                             dueDate: task.dueDate,
@@ -915,9 +1195,15 @@ export default function App() {
                       onEditTask={(task) =>
                         setTaskModalState({ open: true, task })
                       }
-                      onDeleteTask={(taskId) =>
-                        deleteTaskInProject(activeProject.id, taskId)
-                      }
+                      onDeleteTask={(taskId) => {
+                        const targetTask = displayedTasks.find(
+                          (t) => t.id === taskId
+                        );
+                        const targetProjectId =
+                          targetTask?.projectId ?? activeProject?.id;
+                        if (!targetProjectId) return;
+                        void deleteTaskInProject(targetProjectId, taskId);
+                      }}
                       onCreateTask={() =>
                         setTaskModalState({ open: true, task: null })
                       }
@@ -927,7 +1213,10 @@ export default function App() {
                   ) : (
                     <GanttChartView
                       tasks={filteredTasks}
-                      members={members}
+                      members={filterMembers}
+                      projectsById={projectsById}
+                      membersByProject={membersByProject}
+                      showProjectLabel={isAllProjects}
                       onEditTask={(task) =>
                         setTaskModalState({ open: true, task })
                       }
@@ -946,24 +1235,50 @@ export default function App() {
       </div>
 
       <AnimatePresence>
-        {taskModalState.open && activeProject && (
+        {taskModalState.open &&
+          ((isAllProjects && commonSpaceProjects.length > 0) ||
+            activeProject) && (
           <TaskModal
             key={taskModalState.task?.id ?? 'new-task'}
             task={taskModalState.task}
-            existingTasks={tasks}
-            members={members}
+            existingTasks={displayedTasks}
+            members={activeMembers}
+            projects={isAllProjects ? commonSpaceProjects : projects}
+            membersByProject={membersByProject}
+            tasksByProject={tasksByProject}
+            defaultProjectId={
+              taskModalState.task?.projectId ??
+              (isAllProjects
+                ? projectFilter !== 'all'
+                  ? projectFilter
+                  : commonSpaceProjects[0]?.id ?? ''
+                : activeProject?.id ?? projects[0]?.id ?? '')
+            }
+            allowProjectSelect={isAllProjects}
             currentUid={userProfile.uid}
             onClose={() => setTaskModalState({ open: false, task: null })}
-            onOpenInvite={() => setInviteModalOpen(true)}
+            onOpenInvite={(projId) =>
+              setInviteModalProjectId(
+                projId ||
+                  activeProject?.id ||
+                  commonSpaceProjects[0]?.id ||
+                  projects[0]?.id ||
+                  null
+              )
+            }
             onSave={async (data, existingId) => {
+              const targetProject = projectsById[data.projectId] ?? activeProject;
+              if (!targetProject) return;
+              const targetTasks = tasksByProject[targetProject.id] ?? [];
+              const targetMembers = membersByProject[targetProject.id] ?? [];
               const previousTask = existingId
-                ? tasks.find((t) => t.id === existingId)
+                ? targetTasks.find((t) => t.id === existingId)
                 : undefined;
               const previousAssignees = previousTask?.assigneeUids ?? [];
               const newlyAssignedUids = data.assigneeUids.filter(
                 (uid) => !previousAssignees.includes(uid)
               );
-              const notifyRecipients = members.filter(
+              const notifyRecipients = targetMembers.filter(
                 (m) => newlyAssignedUids.includes(m.uid) && Boolean(m.email)
               );
               const becomingCompleted =
@@ -972,7 +1287,7 @@ export default function App() {
 
               if (existingId) {
                 await updateTaskInProject(
-                  activeProject.id,
+                  targetProject.id,
                   existingId,
                   userProfile.uid,
                   data
@@ -980,17 +1295,18 @@ export default function App() {
                 showToast('Task updated');
               } else {
                 await createTaskInProject(
-                  activeProject.id,
+                  targetProject.id,
                   userProfile.uid,
                   data,
-                  tasks.map((t) => t.color)
+                  targetTasks.map((t) => t.color)
                 );
                 showToast('Task created');
               }
 
               if (becomingCompleted) {
                 sendCompletionNotification({
-                  projectName: activeProject.name,
+                  projectId: targetProject.id,
+                  projectName: targetProject.name,
                   taskTitle: data.title,
                   assignedDate: data.assignedDate,
                   dueDate: data.dueDate,
@@ -1003,7 +1319,7 @@ export default function App() {
               if (!becomingCompleted && notifyRecipients.length > 0) {
                 void notifyTaskAssignees({
                   eventType: 'assigned',
-                  projectName: activeProject.name,
+                  projectName: targetProject.name,
                   taskTitle: data.title,
                   assignedDate: data.assignedDate,
                   dueDate: data.dueDate,
@@ -1034,12 +1350,24 @@ export default function App() {
             key={projectModalState.project?.id ?? 'new-project'}
             project={projectModalState.project}
             existingProjects={projects}
+            inCommonSpace={
+              projectModalState.project
+                ? commonSpaceProjectIds.includes(projectModalState.project.id)
+                : false
+            }
             onClose={() =>
               setProjectModalState({ open: false, project: null })
             }
             onSave={async (data, existingId) => {
               if (existingId) {
                 await updateProjectDetails(existingId, data);
+                const currentlyIn = commonSpaceProjectIds.includes(existingId);
+                if (data.inCommonSpace !== currentlyIn) {
+                  const nextIds = data.inCommonSpace
+                    ? [...commonSpaceProjectIds, existingId]
+                    : commonSpaceProjectIds.filter((id) => id !== existingId);
+                  await handleSaveCommonSpaceProjects(nextIds);
+                }
                 showToast('Project updated');
               } else {
                 const newId = await createProjectWithOwner(
@@ -1047,6 +1375,13 @@ export default function App() {
                   data,
                   projects.map((p) => p.color)
                 );
+                if (data.inCommonSpace) {
+                  const nextIds = [...commonSpaceProjectIds, newId];
+                  await updateUserCommonSpaceProjects(userProfile.uid, nextIds);
+                  setUserProfile((prev) =>
+                    prev ? { ...prev, commonSpaceProjectIds: nextIds } : prev
+                  );
+                }
                 setActiveProjectId(newId);
                 showToast('Project created');
               }
@@ -1056,15 +1391,28 @@ export default function App() {
       </AnimatePresence>
 
       <AnimatePresence>
-        {inviteModalOpen && activeProject && (
+        {commonSpaceModalOpen && (
+          <CommonSpaceModal
+            key={`common-space-${commonSpaceProjectIds.join(',')}`}
+            projects={projects}
+            selectedIds={commonSpaceProjectIds}
+            tasksByProject={tasksByProject}
+            onClose={() => setCommonSpaceModalOpen(false)}
+            onSave={handleSaveCommonSpaceProjects}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {inviteProject && (
           <InviteModal
-            key={activeProject.id}
-            project={activeProject}
+            key={inviteProject.id}
+            project={inviteProject}
             currentUser={{
               uid: userProfile.uid,
               displayName: userProfile.displayName,
             }}
-            onClose={() => setInviteModalOpen(false)}
+            onClose={() => setInviteModalProjectId(null)}
             onCopied={() => showToast('Invite link copied')}
           />
         )}

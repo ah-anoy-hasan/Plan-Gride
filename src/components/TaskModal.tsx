@@ -1,7 +1,7 @@
 import { useState, FormEvent } from 'react';
 import { motion } from 'motion/react';
 import { X, Check, UserPlus } from 'lucide-react';
-import { ProjectTask, TaskStatus, TeamMember } from '../types/project';
+import { Project, ProjectTask, TaskStatus, TeamMember } from '../types/project';
 import {
   addDaysISO,
   diffDays,
@@ -10,16 +10,27 @@ import {
   getRemainingInfo,
   getTodayISO,
 } from '../utils/dateUtils';
-import { pickUniqueColor, TASK_COLOR_PALETTE } from '../data/seedData';
+import {
+  getFallbackColor,
+  pickUniqueColor,
+  PROJECT_COLOR_PALETTE,
+  TASK_COLOR_PALETTE,
+} from '../data/seedData';
 
 interface TaskModalProps {
   task: ProjectTask | null;
   existingTasks: ProjectTask[];
   members: TeamMember[];
+  projects?: Project[];
+  membersByProject?: Record<string, TeamMember[]>;
+  tasksByProject?: Record<string, ProjectTask[]>;
+  defaultProjectId?: string;
+  allowProjectSelect?: boolean;
   currentUid: string;
   onClose: () => void;
   onSave: (
     data: {
+      projectId: string;
       title: string;
       color: string;
       assigneeUids: string[];
@@ -32,23 +43,43 @@ interface TaskModalProps {
     },
     existingId?: string
   ) => Promise<void>;
-  onOpenInvite: () => void;
+  onOpenInvite: (projectId?: string) => void;
 }
 
 export function TaskModal({
   task,
   existingTasks,
   members,
+  projects,
+  membersByProject,
+  tasksByProject,
+  defaultProjectId,
+  allowProjectSelect = false,
   currentUid,
   onClose,
   onSave,
   onOpenInvite,
 }: TaskModalProps) {
   const todayISO = getTodayISO();
+  const initialProjectId =
+    task?.projectId || defaultProjectId || projects?.[0]?.id || '';
+  const [selectedProjectId, setSelectedProjectId] =
+    useState<string>(initialProjectId);
+
+  const activeProjectObj = projects?.find((p) => p.id === selectedProjectId);
+  const projectMembers =
+    membersByProject && selectedProjectId
+      ? membersByProject[selectedProjectId] ?? members
+      : members;
+  const projectTasks =
+    tasksByProject && selectedProjectId
+      ? tasksByProject[selectedProjectId] ?? existingTasks
+      : existingTasks;
+
   const defaultColor =
     task?.color ||
     pickUniqueColor(
-      existingTasks.map((t) => t.color),
+      projectTasks.map((t) => t.color),
       TASK_COLOR_PALETTE
     );
 
@@ -56,7 +87,7 @@ export function TaskModal({
   const [color, setColor] = useState<string>(defaultColor);
   const [assigneeUids, setAssigneeUids] = useState<string[]>(
     task?.assigneeUids ??
-      (members.length === 1 && members[0].uid === currentUid
+      (projectMembers.length === 1 && projectMembers[0].uid === currentUid
         ? [currentUid]
         : [])
   );
@@ -123,6 +154,7 @@ export function TaskModal({
     try {
       await onSave(
         {
+          projectId: selectedProjectId,
           title: title.trim(),
           color,
           assigneeUids,
@@ -204,6 +236,80 @@ export function TaskModal({
             </div>
           )}
 
+          {(allowProjectSelect || activeProjectObj) && projects && projects.length > 0 && (
+            <div>
+              <label
+                htmlFor="task-project"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Project
+              </label>
+              {!task && allowProjectSelect ? (
+                <div className="flex items-center gap-2">
+                  {activeProjectObj && (
+                    <span
+                      style={{
+                        backgroundColor: getFallbackColor(
+                          activeProjectObj.color,
+                          activeProjectObj.id,
+                          PROJECT_COLOR_PALETTE
+                        ),
+                      }}
+                      className="h-3 w-3 shrink-0 rounded-[3px]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <select
+                    id="task-project"
+                    value={selectedProjectId}
+                    onChange={(e) => {
+                      const nextProjId = e.target.value;
+                      setSelectedProjectId(nextProjId);
+                      const nextMembers =
+                        membersByProject?.[nextProjId] ?? [];
+                      setAssigneeUids(
+                        nextMembers.length === 1 &&
+                          nextMembers[0].uid === currentUid
+                          ? [currentUid]
+                          : []
+                      );
+                      const nextTasks = tasksByProject?.[nextProjId] ?? [];
+                      setColor(
+                        pickUniqueColor(
+                          nextTasks.map((t) => t.color),
+                          TASK_COLOR_PALETTE
+                        )
+                      );
+                      setError('');
+                    }}
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : activeProjectObj ? (
+                <div className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800">
+                  <span
+                    style={{
+                      backgroundColor: getFallbackColor(
+                        activeProjectObj.color,
+                        activeProjectObj.id,
+                        PROJECT_COLOR_PALETTE
+                      ),
+                    }}
+                    className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                    aria-hidden="true"
+                  />
+                  <span>{activeProjectObj.name}</span>
+                </div>
+              ) : null}
+            </div>
+          )}
+
           <div>
             <label
               htmlFor="task-title"
@@ -259,7 +365,7 @@ export function TaskModal({
                 type="button"
                 onClick={() => {
                   onClose();
-                  onOpenInvite();
+                  onOpenInvite(selectedProjectId);
                 }}
                 className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
               >
@@ -269,7 +375,7 @@ export function TaskModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto rounded-md border border-slate-200 p-2 bg-slate-50/50">
-              {members.map((member) => {
+              {projectMembers.map((member) => {
                 const selected = assigneeUids.includes(member.uid);
                 return (
                   <button
